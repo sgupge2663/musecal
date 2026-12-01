@@ -133,7 +133,7 @@ class SignedOutLaunchTest {
     fun signInGuideShown() {
         val ev = Evidence("signed_out", compose)
         compose.onNodeWithText("Google でログイン").assertIsDisplayed()
-        compose.onNodeWithText("予定を表示するには", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Google カレンダー連携").assertIsDisplayed()
         // 未サインインでは月表示（サインアウト帯・月見出し）を出さない
         assertTrue(
             "未サインインなのにサインアウトが表示されている",

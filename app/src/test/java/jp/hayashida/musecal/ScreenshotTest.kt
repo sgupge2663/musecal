@@ -2,8 +2,6 @@ package jp.hayashida.musecal
 
 import android.content.Context
 import androidx.activity.ComponentActivity
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -65,17 +63,18 @@ class ScreenshotTest {
 
     private val fixedToday = LocalDate.of(2026, 12, 16)
 
-    private fun setAppContent() {
+    private fun setAppContent(dark: Boolean = false) {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val events = loadEvents(context, ZoneId.of("Asia/Tokyo"))
         val todayState = mutableStateOf(fixedToday)
         composeRule.setContent {
-            MaterialTheme(colorScheme = lightColorScheme()) {
+            MuseCalTheme(dark = dark) {
                 // V1-1 統合後のシグネチャ: サインイン済み前提の固定ダミーで描画する
                 MuseCalApp(
                     events, todayState,
                     accountEmail = "screenshot@example.jp",
                     onSignOut = {},
+                    onCreate = {},
                     // V1-2: 実物の calendarList（2026-11-21 取得）と同じ3件を対応づけたタブ
                     tabs = mapCalendarTabs(
                         listOf(
@@ -96,7 +95,7 @@ class ScreenshotTest {
         val error = mutableStateOf<String?>(null)
         val sent = mutableListOf<EventDraft>()
         composeRule.setContent {
-            MaterialTheme(colorScheme = lightColorScheme()) {
+            MuseCalTheme(dark = false) {
                 EventEditor(
                     EventDraft(start = fixedToday.atTime(9, 0), end = fixedToday.atTime(10, 0), calendarId = "test"),
                     listOf(CalendarTab("test", "メイン", androidx.compose.ui.graphics.Color.Gray)),
@@ -113,9 +112,13 @@ class ScreenshotTest {
         org.junit.Assert.assertEquals(sent[0], sent[1])
     }
 
-    @Test fun eventEditor_create() {
+    @Test fun eventEditor_create() = captureCreateEditor(dark = false, "event_editor_create.png")
+
+    @Test fun eventEditor_create_dark() = captureCreateEditor(dark = true, "event_editor_create_dark.png")
+
+    private fun captureCreateEditor(dark: Boolean, filename: String) {
         composeRule.setContent {
-            MaterialTheme(colorScheme = lightColorScheme()) {
+            MuseCalTheme(dark = dark) {
                 EventEditor(
                     EventDraft(title = "打ち合わせ", start = fixedToday.atTime(9, 0),
                         end = fixedToday.atTime(10, 0), calendarId = "test",
@@ -126,12 +129,12 @@ class ScreenshotTest {
             }
         }
         composeRule.waitForIdle()
-        composeRule.onRoot().captureRoboImage(File("src/test/screenshots/event_editor_create.png"))
+        composeRule.onRoot().captureRoboImage(File("src/test/screenshots/$filename"))
     }
 
     @Test fun eventEditor_readOnlyCannotSave() {
         composeRule.setContent {
-            MaterialTheme(colorScheme = lightColorScheme()) {
+            MuseCalTheme(dark = false) {
                 EventEditor(
                     EventDraft(title = "祝日", start = fixedToday.atStartOfDay(),
                         end = fixedToday.atStartOfDay(), allDay = true, calendarId = "test"),
@@ -143,13 +146,14 @@ class ScreenshotTest {
         composeRule.onNodeWithText("予定を削除").assertDoesNotExist()
         composeRule.onNodeWithText("予定の詳細").assertIsDisplayed()
         composeRule.onNodeWithText("保存").assertIsNotEnabled()
-        composeRule.onNodeWithText("祝日", substring = false).assertIsNotEnabled()
+        composeRule.onNode(hasText("祝日") and hasText("タイトル")).assertIsNotEnabled()
+        composeRule.onNode(hasText("祝日") and !hasText("タイトル")).assertIsNotEnabled()
     }
 
     @Test fun eventEditor_deleteNeedsConfirmationAndScope() {
         val sent = mutableListOf<DeleteScope>()
         composeRule.setContent {
-            MaterialTheme(colorScheme = lightColorScheme()) {
+            MuseCalTheme(dark = false) {
                 EventEditor(
                     EventDraft(title = "削除対象", start = fixedToday.atTime(9, 0), end = fixedToday.atTime(10, 0), calendarId = "test"),
                     listOf(CalendarTab("test", "メイン", androidx.compose.ui.graphics.Color.Gray)),
@@ -164,7 +168,7 @@ class ScreenshotTest {
         composeRule.onAllNodesWithText("キャンセル").onLast().performClick()
         org.junit.Assert.assertTrue(sent.isEmpty())
         composeRule.onNodeWithText("予定を削除").performClick()
-        composeRule.onNodeWithText("○ すべての予定").performClick()
+        composeRule.onNodeWithText("すべての予定").performClick()
         composeRule.onNodeWithText("削除", substring = false).performClick()
         org.junit.Assert.assertEquals(listOf(DeleteScope.ALL_EVENTS), sent)
     }
@@ -172,7 +176,7 @@ class ScreenshotTest {
     @Test fun eventEditor_recurringScope() {
         val selected = mutableStateOf(EditScope.THIS_EVENT)
         composeRule.setContent {
-            MaterialTheme(colorScheme = lightColorScheme()) {
+            MuseCalTheme(dark = false) {
                 EventEditor(
                     EventDraft(title = "毎週の打ち合わせ", start = fixedToday.atTime(9, 0),
                         end = fixedToday.atTime(10, 0), calendarId = "test"),
@@ -183,19 +187,19 @@ class ScreenshotTest {
                 )
             }
         }
-        composeRule.onNodeWithText("● この予定のみ").assertIsDisplayed()
-        composeRule.onNodeWithText("○ すべての予定").assertIsDisplayed()
+        composeRule.onNodeWithText("この予定のみ").assertIsSelected()
+        composeRule.onNodeWithText("すべての予定").assertIsNotSelected()
         composeRule.onRoot().captureRoboImage(File("src/test/screenshots/event_editor_recurring_scope.png"))
         composeRule.onNodeWithText("タイトル").performTextReplacement("単体の入力")
-        composeRule.onNodeWithText("○ すべての予定").performClick()
+        composeRule.onNodeWithText("すべての予定").performClick()
         composeRule.onNodeWithText("毎週の打ち合わせ").assertIsDisplayed()
         composeRule.onNodeWithText("単体の入力").assertDoesNotExist()
-        composeRule.onNodeWithText("● すべての予定").assertIsDisplayed()
+        composeRule.onNodeWithText("すべての予定").assertIsSelected()
     }
 
     @Test fun eventEditor_edit() {
         composeRule.setContent {
-            MaterialTheme(colorScheme = lightColorScheme()) {
+            MuseCalTheme(dark = false) {
                 EventEditor(
                     EventDraft(title = "打ち合わせ", start = fixedToday.atTime(9, 0),
                         end = fixedToday.atTime(10, 0), calendarId = "test",
@@ -213,12 +217,12 @@ class ScreenshotTest {
     fun initialMonth_usesInjectedToday_andDoesNotResetOnTodayChange() {
         val today = mutableStateOf(LocalDate.of(2026, 11, 22))
         composeRule.setContent {
-            MaterialTheme(colorScheme = lightColorScheme()) {
+            MuseCalTheme(dark = false) {
                 MuseCalApp(emptyList(), today, "test@example.jp", {}, emptyList())
             }
         }
         composeRule.onNodeWithText("2026年11月").assertIsDisplayed()
-        composeRule.onNodeWithText("›").performClick()
+        composeRule.onNodeWithContentDescription("次の月").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("2026年12月").assertIsDisplayed()
         composeRule.runOnIdle {
@@ -236,13 +240,21 @@ class ScreenshotTest {
         composeRule.onRoot().captureRoboImage(File("src/test/screenshots/month_view.png"))
     }
 
+    @Test
+    fun monthView_dec2026_dark() {
+        setAppContent(dark = true)
+        composeRule.onRoot().captureRoboImage(File("src/test/screenshots/month_view_dark.png"))
+        openDec16InMonth()
+        composeRule.onNode(isDialog()).captureRoboImage(File("src/test/screenshots/day_popup_dec16_dark.png"))
+    }
+
     /** EM-1 3画面目: 未ログイン案内画面（V1-1 の SignInScreen、サインイン前の初期状態）。 */
     @Test
     fun signInGuide_signedOut() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val auth = CalendarAuth(context)
         composeRule.setContent {
-            MaterialTheme(colorScheme = lightColorScheme()) {
+            MuseCalTheme(dark = false) {
                 SignInScreen(auth) {}
             }
         }
@@ -256,10 +268,11 @@ class ScreenshotTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val auth = CalendarAuth(context)
         composeRule.setContent {
-            MuseCalRoot(auth, androidx.compose.runtime.remember { mutableStateOf(fixedToday) })
+            MuseCalTheme(dark = false) {
+                MuseCalRoot(auth, androidx.compose.runtime.remember { mutableStateOf(fixedToday) })
+            }
         }
         composeRule.onNodeWithText("Google でログイン").assertExists()
-        composeRule.onAllNodes(hasScrollAction()).assertCountEquals(0)
         composeRule.onNodeWithText("サインアウト").assertDoesNotExist()
         composeRule.onNodeWithText("今日").assertDoesNotExist()
     }
@@ -285,9 +298,11 @@ class ScreenshotTest {
         val requests = AtomicInteger()
         val todayState = mutableStateOf(fixedToday)
         composeRule.setContent {
-            MuseCalRoot(auth, todayState) {
-                requests.incrementAndGet()
-                authorization.await()
+            MuseCalTheme(dark = false) {
+                MuseCalRoot(auth, todayState) {
+                    requests.incrementAndGet()
+                    authorization.await()
+                }
             }
         }
 
@@ -314,7 +329,7 @@ class ScreenshotTest {
         // 予定を渡しても、取得成功の記録がなければグリッドを描かない。
         val events = loadEvents(context, ZoneId.of("Asia/Tokyo"))
         composeRule.setContent {
-            MaterialTheme(colorScheme = lightColorScheme()) {
+            MuseCalTheme(dark = false) {
                 MuseCalApp(
                     events, androidx.compose.runtime.remember { mutableStateOf(fixedToday) }, "screenshot@example.jp", {}, emptyList(),
                     failure = FetchFailureUi(

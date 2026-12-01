@@ -6,6 +6,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasScrollAction
@@ -15,6 +16,8 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.captureRoboImage
+import kotlinx.coroutines.CompletableDeferred
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -22,8 +25,11 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
+import java.io.IOException
+import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * EM-1: JVM スクショテスト（Roborazzi + Robolectric、エミュレータなし）。
@@ -258,6 +264,51 @@ class ScreenshotTest {
         composeRule.onNodeWithText("今日").assertDoesNotExist()
     }
 
+    @Test
+    fun cachedStartup_showsMonthDuringAuthorization_andKeepsItOnFailure() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val email = "startup@example.test"
+        context.getSharedPreferences("calendar_auth", Context.MODE_PRIVATE).edit().putString("email", email).apply()
+        val tab = CalendarTab("startup", "キャッシュのカレンダー", Color.Gray)
+        val week = LocalDate.of(2026, 11, 29)
+        val fetchedAt = Instant.parse("2026-12-16T00:41:00Z")
+        val event = CalEvent(
+            "ローカルの予定", true, fixedToday, fixedToday, null, null, null,
+            tab.calendarId, tab.label, tab.color, "",
+        )
+        EventCache(File(context.filesDir, "event-cache")).write(
+            email,
+            EventCache.Entry(listOf(tab), EventWindowStore.Snapshot(mapOf(week to listOf(event)), fetchedAt)),
+        )
+        val auth = CalendarAuth(context)
+        val authorization = CompletableDeferred<CalendarAuth.CalendarAccess>()
+        val requests = AtomicInteger()
+        val todayState = mutableStateOf(fixedToday)
+        composeRule.setContent {
+            MuseCalRoot(auth, todayState) {
+                requests.incrementAndGet()
+                authorization.await()
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithText(tab.label).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("2026年12月").assertIsDisplayed()
+        composeRule.onNodeWithText(tab.label).assertIsDisplayed()
+        composeRule.onNodeWithText("最終取得 12/16 09:41").assertExists()
+        composeRule.waitUntil(timeoutMillis = 5_000) { requests.get() > 0 }
+        assertEquals(1, requests.get())
+
+        authorization.complete(CalendarAuth.CalendarAccess.Failed(IOException()))
+        composeRule.onNodeWithText("再試行").assertIsEnabled()
+        composeRule.onNodeWithText(tab.label).assertIsDisplayed()
+        composeRule.onNodeWithText("最終取得 12/16 09:41 の予定を表示しています。最新ではない可能性があります。").assertExists()
+        openDec16InMonth()
+        composeRule.onNodeWithText(event.title).assertIsDisplayed()
+        assertEquals(1, requests.get())
+    }
+
     private fun setFailure(cached: Boolean, retrying: Boolean = false, onRetry: () -> Unit = {}) {
         val context = ApplicationProvider.getApplicationContext<Context>()
         // 予定を渡しても、取得成功の記録がなければグリッドを描かない。
@@ -302,9 +353,7 @@ class ScreenshotTest {
         composeRule.onNodeWithText("再試行中…").assertIsNotEnabled()
     }
 
-    @Test
-    fun dayPopup_dec16() {
-        setAppContent()
+    private fun openDec16InMonth() {
         // 月グリッド（LazyColumn）はスクロール可能なノードのうち最も背が高いもの。
         // 下部タブの横スクロールと区別するために高さで選ぶ。
         val scrollables = composeRule.onAllNodes(hasScrollAction())
@@ -317,6 +366,12 @@ class ScreenshotTest {
         composeRule.waitUntil(timeoutMillis = 5_000) {
             composeRule.onAllNodes(isDialog()).fetchSemanticsNodes().isNotEmpty()
         }
+    }
+
+    @Test
+    fun dayPopup_dec16() {
+        setAppContent()
+        openDec16InMonth()
         composeRule.onNode(isDialog()).captureRoboImage(File("src/test/screenshots/day_popup_dec16.png"))
     }
 }

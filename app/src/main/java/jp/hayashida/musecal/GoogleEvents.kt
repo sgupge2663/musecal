@@ -368,7 +368,9 @@ class EventWindowStore {
         data object Discarded : Outcome
     }
 
-    data class Snapshot(val windows: Map<LocalDate, List<CalEvent>>, val fetchedAt: Instant?)
+    data class Snapshot(val windows: Map<LocalDate, List<CalEvent>>, val fetchedAt: Instant?) {
+        internal fun merged(): List<CalEvent> = mergeWindowEvents(windows.values)
+    }
     var lastFetchedAt: Instant? = null
         private set
 
@@ -460,14 +462,16 @@ class EventWindowStore {
     }
 
     /** 全ウィンドウを合わせた予定（重複は最新のウィンドウのものを残す）。 */
-    fun merged(): List<CalEvent> {
-        val byKey = LinkedHashMap<Any, CalEvent>()
-        var anon = 0
-        for (events in loaded.values) for (e in events) {
-            val key: Any = e.eventId?.let { e.calendarId to it } ?: anon++
-            byKey.remove(key)
-            byKey[key] = e
-        }
-        return byKey.values.toList()
+    fun merged(): List<CalEvent> = mergeWindowEvents(loaded.values)
+}
+
+private fun mergeWindowEvents(windows: Collection<List<CalEvent>>): List<CalEvent> {
+    val byKey = LinkedHashMap<Any, CalEvent>()
+    var anon = 0
+    for (events in windows) for (event in events) {
+        val key: Any = event.eventId?.let { event.calendarId to it } ?: anon++
+        byKey.remove(key)
+        byKey[key] = event
     }
+    return byKey.values.toList()
 }

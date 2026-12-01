@@ -97,11 +97,14 @@ import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.time.DayOfWeek
 import java.time.Duration
@@ -165,7 +168,11 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
-        val auth = CalendarAuth(this)
+        // 保存済みアカウントの読み出しをメインスレッドから外し、Composition の準備と並行する。
+        var auth by mutableStateOf<CalendarAuth?>(null)
+        lifecycleScope.launch {
+            auth = withContext(Dispatchers.IO) { CalendarAuth(applicationContext) }
+        }
 
         // 画面が見えている間だけ：①開始（復帰）時に取り直す ②次の0時に取り直す ③端末の日付・時刻・TZ変更通知で取り直す
         lifecycleScope.launch {
@@ -194,7 +201,7 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             MaterialTheme(colorScheme = lightColorScheme()) {
-                MuseCalRoot(auth, today)
+                auth?.let { MuseCalRoot(it, today) }
             }
         }
     }
@@ -206,7 +213,11 @@ class MainActivity : ComponentActivity() {
  * サインイン済みなら月表示に実データ（V1-3: events.list）を出す。取得失敗時はキャッシュ・保持分を表示する。
  */
 @Composable
-internal fun MuseCalRoot(auth: CalendarAuth, todayState: State<LocalDate>) {
+internal fun MuseCalRoot(
+    auth: CalendarAuth,
+    todayState: State<LocalDate>,
+    authorize: suspend () -> CalendarAuth.CalendarAccess = auth::authorizeCalendar,
+) {
     val account by auth.account.collectAsState()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -255,7 +266,7 @@ internal fun MuseCalRoot(auth: CalendarAuth, todayState: State<LocalDate>) {
     var syncSeq by remember { mutableStateOf(0L) }
 
     // トークンは保存せず、取得のたびに取り直す（認可済みなら無言で返る）。取れなければ理由つきで失敗にする。
-    suspend fun calendarToken(): String = when (val access = auth.authorizeCalendar()) {
+    suspend fun calendarToken(): String = when (val access = authorize()) {
         is CalendarAuth.CalendarAccess.Granted -> access.accessToken
         is CalendarAuth.CalendarAccess.ConsentRequired -> throw SecurityException("再度の許可が必要です")
         is CalendarAuth.CalendarAccess.Failed -> throw IOException(access.error.message, access.error)
@@ -365,7 +376,6 @@ internal fun MuseCalRoot(auth: CalendarAuth, todayState: State<LocalDate>) {
                     if (tabs != updated) {
                         store.reset()
                         // Keep the displayed cache until a replacement succeeds.
-                        startupRefresh = true
                     }
                     tabs = updated
                     startupRefresh = true
@@ -398,7 +408,7 @@ internal fun MuseCalRoot(auth: CalendarAuth, todayState: State<LocalDate>) {
     fun requestCalendarAccess(ticket: AccountRequestGate.Ticket) {
         accessing = true
         scope.launch {
-            val access = auth.authorizeCalendar()
+            val access = authorize()
             if (!isCurrent(ticket)) return@launch
             when (access) {
                 // トークンは保存せず、その場の取得にだけ使う（V1-3 以降も取得のたびに取り直す）。
@@ -416,6 +426,7 @@ internal fun MuseCalRoot(auth: CalendarAuth, todayState: State<LocalDate>) {
     }
 
     val current = account
+    val cachedMonthLaidOut = remember(current?.email) { CompletableDeferred<Unit>() }
     // サインイン済みのアカウントが決まるたびに（サインイン直後・再起動時）カレンダー一覧を取り直す。
     // 認可済みなら同意画面は出ずにトークンが返る。サインアウトしたらタブを消し、進行中の要求の札を無効にする。
     LaunchedEffect(current?.email) {
@@ -429,6 +440,7 @@ internal fun MuseCalRoot(auth: CalendarAuth, todayState: State<LocalDate>) {
         syncSeq++
         syncing = false
         accessing = false
+        startupRefresh = false
         fetchErrors = emptyMap()
         fetchedAt = null
         dataEmail = null
@@ -443,25 +455,33 @@ internal fun MuseCalRoot(auth: CalendarAuth, todayState: State<LocalDate>) {
             activeTicket = ticket
             cacheIo.lock()
             val cached = try {
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { cache.read(email) }
+                withContext(Dispatchers.IO) {
+                    cache.read(email)?.let { it to it.snapshot.merged() }
+                }
             } finally { cacheIo.unlock() }
             if (!isCurrent(ticket)) return@LaunchedEffect
-            cached?.let {
-                store.restore(it.snapshot)
-                tabs = it.tabs
-                events = store.merged()
+            if (cached != null) {
+                val (entry, mergedEvents) = cached
+                store.restore(entry.snapshot)
+                tabs = entry.tabs
+                events = mergedEvents
                 fetchedAt = store.lastFetchedAt
+                accessing = true
             }
             dataEmail = email
-            startupRefresh = true
-            requestCalendarAccess(ticket)
+            // キャッシュ入り月グリッドの最初のレイアウトまで待ってから認可を始める。
+            if (cached != null) cachedMonthLaidOut.await()
+            if (isCurrent(ticket)) requestCalendarAccess(ticket)
         }
     }
     // V1-3: アカウントかタブが変わったら予定を捨てて取り直す。表示中の週が取得済み・取得中の範囲から
     // はみ出したら、はみ出した最初の週から6週分を取る（1回のスクロールで足りない分は続けて取る）。
-    LaunchedEffect(activeTicket, tabs, visibleWeeks, scrollStopSeq, retrySeq, dataEmail) {
+    LaunchedEffect(activeTicket, tabs, visibleWeeks, scrollStopSeq, retrySeq, dataEmail, accessing) {
         val ticket = activeTicket ?: return@LaunchedEffect
-        if (dataEmail != current?.email || tabs.isEmpty() || !isCurrent(ticket)) return@LaunchedEffect
+        // 一覧の結果が出るまで待ち、起動時にキャッシュのタブで同じ窓を先行取得しない。
+        if (accessing || null in fetchErrors || dataEmail != current?.email ||
+            tabs.isEmpty() || !isCurrent(ticket)
+        ) return@LaunchedEffect
         if (startupRefresh && visibleWeeks.isNotEmpty()) {
             startupRefresh = false
             windowsToRefresh(visibleWeeks, fetchErrors.keys.filterNotNull()).forEach { fetchEventWindow(ticket, tabs, it) }
@@ -473,13 +493,14 @@ internal fun MuseCalRoot(auth: CalendarAuth, todayState: State<LocalDate>) {
     }
     if (current == null) {
         SignInScreen(auth) {}
-    } else {
+    } else if (dataEmail == current.email) {
+      // キャッシュを使えるか分かってから月グリッドを組み立て、空の週を先に描画しない。
       Box {
         MuseCalApp(
-            if (dataEmail == current.email) events else emptyList(), todayState,
+            events, todayState,
             accountEmail = current.email,
             onSignOut = { scope.launch { auth.signOut() } },
-            tabs = if (dataEmail == current.email) tabs else emptyList(),
+            tabs = tabs,
             onEvent = { event ->
                 saveError = null
                 editingEvent = event
@@ -496,8 +517,13 @@ internal fun MuseCalRoot(auth: CalendarAuth, todayState: State<LocalDate>) {
                 editor = EventDraft(start = start, end = start.plusHours(1), calendarId = writableTabs.firstOrNull()?.calendarId.orEmpty())
                 saveError = null
             },
-            onVisibleWeeksChange = { visibleWeeks = it; scrollStopSeq++ },
-            failure = if (dataEmail == current.email) fetchError?.let {
+            onVisibleWeeksChange = { weeks ->
+                visibleWeeks = weeks
+                scrollStopSeq++
+                // 表示中の週は LazyColumn がレイアウトを完了してから通知される。
+                if (!cachedMonthLaidOut.isCompleted) cachedMonthLaidOut.complete(Unit)
+            },
+            failure = fetchError?.let {
                 FetchFailureUi(it, fetchedAt, syncing || accessing) {
                     if (!syncing && !accessing) {
                         val ticket = activeTicket
@@ -505,9 +531,9 @@ internal fun MuseCalRoot(auth: CalendarAuth, todayState: State<LocalDate>) {
                         if (ticket != null) requestCalendarAccess(ticket)
                     }
                 }
-            } else null,
+            },
             sync = SyncUi(
-                fetchedAt = if (dataEmail == current.email) fetchedAt else null,
+                fetchedAt = fetchedAt,
                 syncing = syncing || accessing,
                 enabled = tabs.isNotEmpty() && visibleWeeks.isNotEmpty(),
                 onSyncNow = { syncNow() },
@@ -730,7 +756,7 @@ fun MuseCalApp(
     var hidden by remember(accountEmail, visibility) {
         mutableStateOf(visibility.loadHidden(accountEmail))
     }
-    val index = remember(all, hidden) { EventIndex(all.filter { it.calendarId !in hidden }) }
+    val index = remember(all, hidden) { EventIndex(all, hidden) }
 
     // 初回だけ today の属する月へ。再コンポーズ・状態復元時は既存のスクロール位置を保つ。
     val initialMonth = remember { YearMonth.from(todayState.value) }
@@ -938,9 +964,12 @@ private fun buildWeekRender(weekStart: LocalDate, index: EventIndex, m: GridMetr
     // 列ごとの表示可能行数と隠れた件数（v0 と同じ規則：あふれたら最終行を +n に使う）
     val total = IntArray(7) { layout.firstFreeRow[it] + layout.timed[it].size }
     val visRows = IntArray(7) { if (total[it] <= cap) cap else (cap - 1).coerceAtLeast(0) }
+    val visibleTimedCounts = IntArray(7) { c ->
+        (visRows[c] - layout.firstFreeRow[c]).coerceIn(0, layout.timed[c].size)
+    }
     val hiddenCount = IntArray(7) { c ->
         layout.bars.count { c in it.startCol..it.endCol && it.lane >= visRows[c] } +
-            layout.timed[c].indices.count { layout.firstFreeRow[c] + it >= visRows[c] }
+            layout.timed[c].size - visibleTimedCounts[c]
     }
 
     fun rowTop(row: Int) = m.dateH + m.lineH * row
@@ -977,12 +1006,11 @@ private fun buildWeekRender(weekStart: LocalDate, index: EventIndex, m: GridMetr
     // 単日の時間指定予定（時刻順・タイトルのみ）
     val timed = ArrayList<TimedDraw>()
     for (c in 0..6) {
-        layout.timed[c].forEachIndexed { i, ev ->
-            val row = layout.firstFreeRow[c] + i
-            if (row < visRows[c]) {
-                val t = measurer.fitOneLine(ev.title, CellText, cw - 5 * px)
-                timed += TimedDraw(c, ev.baseColor, PlacedText(t, cw * c + 3 * px, rowTop(row) + (m.lineH - t.size.height) / 2f))
-            }
+        val firstRow = layout.firstFreeRow[c]
+        for (i in 0 until visibleTimedCounts[c]) {
+            val ev = layout.timed[c][i]
+            val t = measurer.fitOneLine(ev.title, CellText, cw - 5 * px)
+            timed += TimedDraw(c, ev.baseColor, PlacedText(t, cw * c + 3 * px, rowTop(firstRow + i) + (m.lineH - t.size.height) / 2f))
         }
     }
 

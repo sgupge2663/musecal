@@ -1,0 +1,12 @@
+name: 要望・思いつき
+description: 欲しい機能や改善の思いつきを放り込む（雑でよい）
+title: "[要望] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: 内容
+      description: 思いついたまま書いてよい。Muse が調査して形にする。
+    validations:
+      required: true

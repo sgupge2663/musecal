@@ -1,0 +1,18 @@
+name: バグ報告
+description: 動かない・おかしいと思ったことを放り込む（雑でよい。詳しくなくてよい）
+title: "[バグ] "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: 何が起きたか
+      description: 画面・操作・起きたこと。分かる範囲で。
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 本当はどうなってほしかったか（任意）
+    validations:
+      required: false

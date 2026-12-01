@@ -15,6 +15,14 @@
 9. **強制は文章でなく仕組みで**： `.githooks/pre-commit` が秘密情報を止め、`pre-push` が `scripts/check.sh`（assembleDebug）を回す（ブランチ削除だけの push は省略）。clone したら `git config core.hooksPath .githooks` を設定する。チェックを飛ばす場合は SKIP_CHECK=1 と明示し、理由を報告に残す。SDK 等の環境が無いマシンでは無理に通さず、CI を gate の正とする（その旨を報告に残す）。
 10. **公開リポジトリ前提のセキュリティ**（2026-11-21 ユーザー指示）： 本リポジトリは public。公開済みの予定サンプルデータはユーザーが許容したが、それ以外の秘密情報・鍵・個人情報は commit しない。防御は二重にする： ローカルの pre-commit に加え、GitHub 側の secret scanning と push protection を有効に保つ。Secrets の追加、CI の権限拡大、新しい外部サービスの接続は、Muse が内容を確認し、ユーザーへ報告してから行う。
 
+## Issue 運用（正本。2026-12-01 導入、根拠は changes/2026-12-01-issues-ops/proposal.md）
+1. **役割**: Issue は受け箱（気づきの捕捉）・索引（大きな仕事の分解と完了の記録）・実行キュー。仕様の正本は changes/ の proposal.md / tasks.md で、Issue 本文に仕様を写さない。
+2. **起票**: 人間は自由形式でよい（雑でよい）。エージェントが起票するときは agent-ready の型（Goal / Scope / Non-goals / 受け入れ条件（コマンド等で判定できる形）/ 検証コマンド）を満たし、`agent-ready` ラベルを付ける。
+3. **処理**: Muse がトリアージし、agent-ready な Issue をキューとして処理する（枠確認 → cc/cx へ委譲 → 別エージェントのレビュー → PR → 統合）。人間の雑な Issue は Muse が調査して整形してからキューに入れる。整形できない（決めることが残っている）ものは `要判断` ラベルでユーザーに上げる。
+4. **エスカレーション**: 影響範囲が大きい変更と、方向性を変える判断だけをユーザーに上げる。それ以外は処理して結果を報告する。
+5. **PR との接続**: 完了は `Closes #N`、部分は `Refs #N`。PR に Issue リンクを必須化するチェックは入れない（形骸化の実例があるため）。小さい変更は Issue なしでよい。
+6. **大きな仕事**: 親 Issue + sub-issues に分解する（1 Issue = 1 PR）。人間は粒度と順序の承認だけを行う。
+
 ## ブランチ運用（正本。担保は `scripts/branch_ops.sh`）
 - **命名**： 作業ブランチは `claude/<slug>` / `codex/<slug>`。worktree は `.worktrees/<agent>-<slug>` に作り、同じ `<slug>` でブランチと1対1に対応づける（例： `claude/branch-ops` ↔ `.worktrees/claude-branch-ops`）。
 - **統合**： main への統合は PR 経由の merge commit のみとし、Muse が `gh pr merge --merge` で行う。main への直接 push はルールセットで禁止され、バイパスは置かない。squash・rebase は使わない（ブランチの先端が main に含まれる形を保ち、`prune` が統合済みと判定できるようにする）。

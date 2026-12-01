@@ -5,7 +5,7 @@
 
 ## 原則
 1. **仕様が正本**： `REQUIREMENTS.md` が仕様の正本。事実は正本1か所にだけ書き、他からは参照する（重複記載はドリフトの原因）。実装と仕様が食い違ったら、まず仕様を直すか、実装を仕様に合わせるかを決める。仕様に無いものを勝手に作らない。
-2. **変更の順序**： 仕様（REQUIREMENTS.md）→ 計画（PLAN.md）→ タスク（完了条件つき）→ 実装 → 検証 → 仕様へ反映（converge）。中規模以上の変更は `changes/<slug>/` に proposal と tasks を切ってから着手する（計画とタスクは changes/ に集約し、PLAN.md・TASKS.md へ重複転記しない）。archive の条件は、正本（REQUIREMENTS.md）への反映内容を proposal 末尾に記録し、レビューと証拠が揃っていること。完了したら `changes/archive/` へ移す。小さい変更は TASKS.md のタスクで足りる。
+2. **変更の順序**： 仕様（REQUIREMENTS.md）→ 計画（PLAN.md）→ タスク（完了条件つき）→ 実装 → 検証 → 仕様へ反映（converge）。変更は規模によらず `changes/<slug>/` に proposal と tasks を切ってから着手する（計画とタスクは changes/ に集約する。初期の PLAN.md・TASKS.md は 2026-12-01 に changes/archive/2026-11-early-phase/ へ移動済みで、現行の置き場ではない）。archive の条件は、正本（REQUIREMENTS.md）への反映内容を proposal 末尾に記録し、レビューと証拠が揃っていること。完了したら `changes/archive/` へ移す。
 3. **タスクは小さく**： 1タスク = 1セッションで終わる大きさ。各タスクには「完了条件」と「検証方法」を書く。
 4. **著者 ≠ 検査役**： 実装したエージェントとは別のエージェントがレビューする。レビューは仕様との照合で行い、指摘には根拠（ファイル・箇所）と重大度を付ける。
 5. **完了は証拠つきでのみ受理**： 「できました」ではなく、ビルド結果・実行出力・スクリーンショット等の証拠で確認する。確認できない項目は「未確認」と明記する。繰り返し確認する項目は `docs/qc.md` の固定ケース＋実施記録に残す。UI 変更の受理には変更後のスクリーンショット（可能なら変更前との比較）とユーザーの判定が要る。未取得なら「受理待ち」とする。
@@ -42,9 +42,7 @@
 ## ファイルの役割
 - `REQUIREMENTS.md` … 仕様の正本（What / Why）。実測値もここに記録する
 - `STATUS.md` … 現在地と Must/Should/Could（短く保つ。履歴は書かない）
-- `PLAN.md` … 実装計画（How）
-- `TASKS.md` … 小タスクの一覧と状態、完了条件
-- `changes/<slug>/` … 中規模以上の変更の proposal と tasks（完了後は archive/）。タスク番号は変更ごとの接頭辞＋連番（例： dev-system-v2 は DS-1〜）で振り、TASKS.md の番号と重ねない
+- `changes/<slug>/` … 中規模以上の変更の proposal と tasks（完了後は archive/）。タスク番号は変更ごとの接頭辞＋連番（例： dev-system-v2 は DS-1〜）で振る
 - `docs/adr/` … 決定記録（1決定1ファイル。覆すときは supersede と明記して新規に書く）
 - `docs/qc.md` … 固定ケース集と QC 実施記録（証拠ログ）
 - `CLAUDE.md` … Claude Code 向けの薄い入口（@AGENTS.md＋固有の補足のみ）

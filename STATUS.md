@@ -1,6 +1,6 @@
 # STATUS（現在地）
 
-履歴と決定の理由は docs/adr/、タスクの詳細は TASKS.md と changes/ を参照。
+履歴と決定の理由は docs/adr/、タスクの詳細は changes/ を参照。
 
 ## 現在地
 

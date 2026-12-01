@@ -51,8 +51,8 @@ class CalendarAuth(context: Context) {
     }
 
     private val appContext = context.applicationContext
-    private val credentialManager = CredentialManager.create(appContext)
-    private val authorizationClient = Identity.getAuthorizationClient(appContext)
+    private val credentialManager by lazy { CredentialManager.create(appContext) }
+    private val authorizationClient by lazy { Identity.getAuthorizationClient(appContext) }
     private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     private val _account = MutableStateFlow(loadPersistedAccount())

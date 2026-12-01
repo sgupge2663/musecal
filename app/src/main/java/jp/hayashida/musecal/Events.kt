@@ -182,15 +182,27 @@ class WeekLayout(
     val firstFreeRow: IntArray,
 )
 
-class EventIndex(events: List<CalEvent>) {
-    private val bars = events.filter { it.isBar }.sortedWith(
-        compareBy<CalEvent> { it.startDate }
-            .thenByDescending { ChronoUnit.DAYS.between(it.startDate, it.endDateInclusive) }
-            .thenBy { it.start }
-            .thenBy { it.title }
-    )
-    private val timedByDate: Map<LocalDate, List<CalEvent>> =
-        events.filter { !it.isBar }.groupBy { it.startDate }.mapValues { (_, v) -> v.sortedBy { it.start } }
+class EventIndex(events: List<CalEvent>, hiddenCalendars: Set<String> = emptySet()) {
+    private val bars = ArrayList<CalEvent>()
+    private val timedByDate = HashMap<LocalDate, MutableList<CalEvent>>()
+    private val sortedTimedByDate = HashMap<LocalDate, List<CalEvent>>()
+
+    init {
+        for (event in events) {
+            if (event.calendarId in hiddenCalendars) continue
+            if (event.isBar) bars.add(event)
+            else timedByDate.getOrPut(event.startDate) { ArrayList() }.add(event)
+        }
+    }
+
+    // ソートは表示する週・日まで遅延し、元の表示順・帯配置を保つ。
+    private fun barsBetween(start: LocalDate, end: LocalDate): List<CalEvent> =
+        bars.filter { it.endDateInclusive >= start && it.startDate <= end }.sortedWith(barOrder)
+
+    private fun timedOn(date: LocalDate): List<CalEvent> {
+        val events = timedByDate[date] ?: return emptyList()
+        return sortedTimedByDate.getOrPut(date) { events.sortedBy { it.start } }
+    }
 
     /** 週レイアウトのメモ。EventIndex は表示中カレンダーの組ごとに作り直すので、無効化はそれで足りる。 */
     private val weekCache = HashMap<LocalDate, WeekLayout>()
@@ -202,8 +214,7 @@ class EventIndex(events: List<CalEvent>) {
         val weekEnd = weekStart.plusDays(6)
         val occ = mutableListOf<BooleanArray>()
         val segs = mutableListOf<BarSeg>()
-        for (e in bars) {
-            if (e.endDateInclusive < weekStart || e.startDate > weekEnd) continue
+        for (e in barsBetween(weekStart, weekEnd)) {
             val sc = if (e.startDate < weekStart) 0 else ChronoUnit.DAYS.between(weekStart, e.startDate).toInt()
             val ec = if (e.endDateInclusive > weekEnd) 6 else ChronoUnit.DAYS.between(weekStart, e.endDateInclusive).toInt()
             var lane = occ.indexOfFirst { row -> (sc..ec).none { row[it] } }
@@ -214,11 +225,18 @@ class EventIndex(events: List<CalEvent>) {
             segs += BarSeg(e, sc, ec, lane)
         }
         val firstFree = IntArray(7) { c -> (occ.indices.lastOrNull { occ[it][c] } ?: -1) + 1 }
-        val timed = List(7) { timedByDate[weekStart.plusDays(it.toLong())].orEmpty() }
+        val timed = List(7) { timedOn(weekStart.plusDays(it.toLong())) }
         return WeekLayout(segs, timed, firstFree)
     }
 
     /** 日ポップアップ用：その日にかかる予定（帯→時間指定の順）。 */
     fun eventsOn(date: LocalDate): List<CalEvent> =
-        bars.filter { date >= it.startDate && date <= it.endDateInclusive } + timedByDate[date].orEmpty()
+        barsBetween(date, date) + timedOn(date)
+
+    private companion object {
+        val barOrder = compareBy<CalEvent> { it.startDate }
+            .thenByDescending { ChronoUnit.DAYS.between(it.startDate, it.endDateInclusive) }
+            .thenBy { it.start }
+            .thenBy { it.title }
+    }
 }

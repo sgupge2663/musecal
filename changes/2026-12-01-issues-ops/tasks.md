@@ -4,7 +4,7 @@
   - 内容: Issue フォーム2種（バグ/要望、軽い形）+ 空白 Issue の許可、PR テンプレ（Closes # の行）、AGENTS.md に「Issue 運用」節、ラベル agent-ready / 要判断
   - 完了条件: 上記が main に入り、ラベルが作成されている
   - 検証方法: gh でラベルとテンプレを確認
-- [ ] IS-2 パイロット起票と最初のキュー処理
+- [x] IS-2 パイロット起票と最初のキュー処理
   - 内容: 機能拡張（changes/2026-12-01-feature-expansion）の親 Issue と、FE-1 の agent-ready Issue を Muse が起票し、FE-1 をキュー処理の最初の1件として回す
   - 完了条件: Issue が立ち、FE-1 の PR が Closes #N で統合される
   - 検証方法: Issue と PR のリンクを確認

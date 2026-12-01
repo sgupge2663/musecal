@@ -14,7 +14,24 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -58,6 +75,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.State
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
@@ -520,8 +538,25 @@ internal fun MuseCalRoot(
                 onSyncNow = { syncNow() },
             ),
         )
-        if (editor != null) {
-        EventEditor(editor!!, (writableTabs + tabs.filter { it.calendarId == editingEvent?.calendarId }).distinctBy { it.calendarId }, saving, saveError,
+        // DS-2: 編集画面は下から少し持ち上がりながら現れ（Emphasized Decelerate）、閉じるときは短く沈んで消える
+        // （Emphasized Accelerate）。下の月表示はそのまま残し、透けて見えることで「月から開いた」つながりを示す。
+        // 退場中の編集画面は操作を受け付けない（保存の二重送信を防ぐ）。寸法は補間しない。
+        AnimatedContent(
+            targetState = editor,
+            contentKey = { it != null },
+            transitionSpec = {
+                (slideInVertically(tween(Motion.Medium4, easing = Motion.EmphasizedDecelerate)) { h -> h / 12 } +
+                    fadeIn(tween(Motion.Medium1, easing = Motion.EmphasizedDecelerate)))
+                    .togetherWith(
+                        slideOutVertically(tween(Motion.Short4, easing = Motion.EmphasizedAccelerate)) { h -> h / 12 } +
+                            fadeOut(tween(Motion.Short4, easing = Motion.EmphasizedAccelerate)),
+                    )
+                    .using(null)
+            },
+            label = "editor",
+        ) { shownDraft ->
+        if (shownDraft != null) Box {
+        EventEditor(shownDraft, (writableTabs + tabs.filter { it.calendarId == editingEvent?.calendarId }).distinctBy { it.calendarId }, saving, saveError,
             editing = editingEvent != null,
             readOnly = editingEvent?.let { e -> e.eventId == null || writableTabs.none { it.calendarId == e.calendarId } } ?: false,
             calendarLocked = editingEvent?.recurringEventId != null,
@@ -566,7 +601,7 @@ internal fun MuseCalRoot(
             onDelete = (seriesInstance ?: editingEvent)?.let { original -> { deleteScope ->
                 val ticket = activeTicket
                 val id = deletionEventId(original, writableTabs.any { it.calendarId == original.calendarId }, true, deleteScope)
-                if (ticket != null && isCurrent(ticket) && !saving && editReady && id != null) {
+                if (ticket != null && isCurrent(ticket) && !saving && editReady && id != null && editor != null) {
                     saving = true
                     saveError = null
                     scope.launch {
@@ -592,7 +627,7 @@ internal fun MuseCalRoot(
             onCancel = { editor = null },
             onSave = { draft ->
                 val ticket = activeTicket
-                if (ticket != null && isCurrent(ticket) && !saving && editReady) {
+                if (ticket != null && isCurrent(ticket) && !saving && editReady && editor != null) {
                     saving = true
                     saveError = null
                     scope.launch {
@@ -630,6 +665,14 @@ internal fun MuseCalRoot(
                     }
                 }
             })
+        if (transition.targetState == EnterExitState.PostExit) {
+            Box(Modifier.matchParentSize().pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+                }
+            })
+        }
+        }
         }
       }
     }
@@ -773,8 +816,26 @@ fun MuseCalApp(
                 detector.onState(scrolling, idx)?.let { visibleWeeksCallback(it.map(::weekStartOf)) }
             }
     }
+    // 週行の高さ（行の高さ・端数を配る行数）。月送りの移動量を正確に積むために BoxWithConstraints から写す。
+    val rowGeometry = remember { IntArray(2) }
+    // DS-2: 月送りは M3 の Emphasized で、目的の月の第1週の上端へ減速しながら止める。
+    // 遠い月（今日へ戻る等）は手前まで即時に飛び、途中の週を組み立てない。アニメーション無効なら即時に移る。
     fun scrollToMonth(m: YearMonth) {
-        scope.launch { listState.animateScrollToItem(weekIndexOf(m.atDay(1))) }
+        val target = weekIndexOf(m.atDay(1))
+        scope.launch {
+            val rowPx = rowGeometry[0]
+            val extra = rowGeometry[1]
+            if (coroutineContext.animationsDisabled() || rowPx <= 0) {
+                listState.scrollToItem(target)
+                return@launch
+            }
+            val plan = planMonthScroll(
+                listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset, target,
+                rowHeight = { i -> rowPx + if (i % VISIBLE_WEEKS < extra) 1 else 0 },
+            )
+            plan.jumpTo?.let { listState.scrollToItem(it) }
+            listState.animateScrollBy(plan.distancePx, tween(Motion.Long1, easing = Motion.Emphasized))
+        }
     }
 
     val colors = MaterialTheme.colorScheme
@@ -792,8 +853,12 @@ fun MuseCalApp(
                 TextButton(onClick = { scrollToMonth(YearMonth.from(todayState.value)) },
                     modifier = Modifier.heightIn(min = 48.dp)) { Text("今日") }
                 if (onCreate != null) {
-                    IconButton(onClick = onCreate, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
-                        Icon(Icons.Filled.Add, contentDescription = "予定を作成", tint = colors.primary)
+                    val source = remember { MutableInteractionSource() }
+                    val scale = rememberPressScale(source)
+                    IconButton(onClick = onCreate, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+                        interactionSource = source) {
+                        Icon(Icons.Filled.Add, contentDescription = "予定を作成", tint = colors.primary,
+                            modifier = Modifier.scaled(scale))
                     }
                 }
             }
@@ -806,7 +871,10 @@ fun MuseCalApp(
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                     sync?.fetchedAt?.let {
                         val time = it.atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("M/d HH:mm"))
-                        Text("最終取得 $time", color = colors.onSurfaceVariant, style = type.labelMedium)
+                        // DS-2: 同期が成功して時刻が変わったことを、文字の入れ替わりで静かに知らせる。
+                        Crossfade(time, animationSpec = tween(Motion.Medium2), label = "fetchedAt") { t ->
+                            Text("最終取得 $t", color = colors.onSurfaceVariant, style = type.labelMedium)
+                        }
                     }
                 }
                 sync?.let { SyncNowControl(it) }
@@ -833,6 +901,10 @@ fun MuseCalApp(
             val widthPx = constraints.maxWidth.toFloat()
             val rowHPx = constraints.maxHeight / VISIBLE_WEEKS
             val extraPixels = constraints.maxHeight % VISIBLE_WEEKS
+            SideEffect {
+                rowGeometry[0] = rowHPx
+                rowGeometry[1] = extraPixels
+            }
             val gridType = remember(type) {
                 GridTypography(
                     date = type.labelLarge.copy(fontWeight = FontWeight.SemiBold, lineHeight = 17.sp, letterSpacing = 0.sp),
@@ -870,7 +942,11 @@ fun MuseCalApp(
         }
     }
 
-    popupDate?.let { d -> DayPopup(d, index.eventsOn(d), onEvent = { popupDate = null; onEvent(it) }) { popupDate = null } }
+    // 予定を選んだときはポップアップを即時に閉じ、編集画面の出現（下からの入場）を遷移として見せる
+    // （別ウィンドウのダイアログが編集画面の上に残って重なるのを避ける）。
+    popupDate?.let { d ->
+        key(d) { DayPopup(d, index.eventsOn(d), onEvent = { popupDate = null; onEvent(it) }) { popupDate = null } }
+    }
 }
 
 /** V1-4a: 今すぐ同期ボタンに渡す状態。最終取得日時は自動・手動共通の成功日時（永続化）。 */
@@ -889,29 +965,56 @@ private fun SyncNowControl(s: SyncUi) {
         modifier = Modifier.heightIn(min = 48.dp),
         colors = ButtonDefaults.textButtonColors(disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant),
     ) {
-        Text(if (s.syncing) "同期中…" else "今すぐ同期")
+        BusyLabel(s.syncing, busy = "同期中…", idle = "今すぐ同期")
+    }
+}
+
+/** DS-2: 処理中の文言へ入れ替わり（クロスフェード）、処理中はゆっくり明滅する。 */
+@Composable
+internal fun BusyLabel(busyNow: Boolean, busy: String, idle: String) {
+    Crossfade(busyNow, animationSpec = tween(Motion.Short4), label = "busyLabel") { b ->
+        if (b) Text(busy, Modifier.alphaOf(rememberBusyAlpha(true))) else Text(idle)
     }
 }
 
 @Composable
 private fun MonthTitle(month: () -> YearMonth, modifier: Modifier) {
-    val m = month()
-    Text(
-        "${m.year}年${m.monthValue}月", modifier = modifier.semantics { heading() },
-        style = MaterialTheme.typography.titleLarge,
-        color = MaterialTheme.colorScheme.onSurface,
-    )
+    // DS-2: 月が変わると、進む向き（次の月は下から、前の月は上から）に少し滑りながら入れ替わる。
+    // 大きさは固定（weight）で補間しないので、ヘッダーの配置は揺れない。
+    AnimatedContent(
+        targetState = month(), modifier = modifier,
+        transitionSpec = {
+            val dir = if (targetState > initialState) 1 else -1
+            (slideInVertically(tween(Motion.Medium2, easing = Motion.EmphasizedDecelerate)) { h -> dir * h / 2 } +
+                fadeIn(tween(Motion.Medium1, easing = Motion.EmphasizedDecelerate)))
+                .togetherWith(
+                    slideOutVertically(tween(Motion.Short3, easing = Motion.EmphasizedAccelerate)) { h -> -dir * h / 2 } +
+                        fadeOut(tween(Motion.Short3, easing = Motion.EmphasizedAccelerate)),
+                )
+                .using(null)
+        },
+        label = "monthTitle",
+    ) { m ->
+        Text(
+            "${m.year}年${m.monthValue}月", modifier = Modifier.semantics { heading() },
+            style = MaterialTheme.typography.titleLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+    }
 }
 
 @Composable
 private fun MonthArrow(symbol: String, label: String, onClick: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    val scale = rememberPressScale(source)
     IconButton(
         onClick = onClick,
         modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).semantics {
             contentDescription = label
         },
+        interactionSource = source,
     ) {
-        Text(symbol, style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary)
+        Text(symbol, Modifier.scaled(scale), style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary)
     }
 }
 
@@ -1138,9 +1241,17 @@ private fun CalendarTabBar(tabs: List<CalendarTab>, hidden: Set<String>, onToggl
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 2.dp)) {
             tabs.forEach { tab ->
                 val visible = tab.calendarId !in hidden
+                // DS-2: 切替は面の色の移り変わり（描画段だけ）と、色線が中央から伸びる／「非表示」が浮かぶ動きで示す。
+                // 中身の差し替えは即時で、補間するのは色・横の拡大率・透明度だけ（タブの寸法は動かさない）。
+                val container by animateColorAsState(
+                    if (visible) colors.secondaryContainer else colors.surfaceContainer,
+                    tween(Motion.Short4, easing = Motion.Standard), label = "tabContainer",
+                )
+                val shown = animateFloatAsState(if (visible) 1f else 0f,
+                    tween(Motion.Medium1, easing = Motion.EmphasizedDecelerate), label = "tabShown")
                 Column(
                     Modifier.width(tabWidth.coerceAtLeast(52.dp)).padding(horizontal = 2.dp).clip(shape)
-                        .background(if (visible) colors.secondaryContainer else colors.surfaceContainer)
+                        .drawBehind { drawRect(container) }
                         .toggleable(value = visible, role = Role.Switch, onValueChange = { onToggle(tab.calendarId) })
                         .heightIn(min = 48.dp).padding(horizontal = 6.dp, vertical = 4.dp),
                     verticalArrangement = Arrangement.Center,
@@ -1153,9 +1264,11 @@ private fun CalendarTabBar(tabs: List<CalendarTab>, hidden: Set<String>, onToggl
                     )
                     if (visible) {
                         Spacer(Modifier.height(4.dp))
-                        Box(Modifier.fillMaxWidth().height(3.dp).background(tab.color, CircleShape))
+                        Box(Modifier.fillMaxWidth().height(3.dp).graphicsLayer { scaleX = shown.value }
+                            .background(tab.color, CircleShape))
                     } else {
-                        Text("非表示", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                        Text("非表示", Modifier.graphicsLayer { alpha = 1f - shown.value },
+                            style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
                     }
                 }
             }
@@ -1183,8 +1296,32 @@ private val DOW_JA = mapOf(
 private fun DayPopup(date: LocalDate, events: List<CalEvent>, onEvent: (CalEvent) -> Unit = {}, onDismiss: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val type = MaterialTheme.typography
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(shape = MaterialTheme.shapes.extraLarge, color = colors.surfaceContainerHigh) {
+    // DS-2: M3 のダイアログと同じく、少し縮んだ透明な状態から Emphasized Decelerate で現れ、
+    // 閉じるときは Emphasized Accelerate で短く縮んで消えてから閉じる。アニメーション無効なら即時。
+    val progress = remember { Animatable(0f) }
+    var closing by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(Unit) { progress.animateTo(1f, tween(Motion.Medium2, easing = Motion.EmphasizedDecelerate)) }
+    val dismiss: () -> Unit = {
+        if (!closing) {
+            closing = true
+            scope.launch {
+                progress.animateTo(0f, tween(Motion.Short3, easing = Motion.EmphasizedAccelerate))
+                onDismiss()
+            }
+        }
+    }
+    Dialog(onDismissRequest = dismiss) {
+        Surface(
+            shape = MaterialTheme.shapes.extraLarge, color = colors.surfaceContainerHigh,
+            modifier = Modifier.graphicsLayer {
+                val p = progress.value
+                alpha = p
+                val s = 0.9f + 0.1f * p
+                scaleX = s
+                scaleY = s
+            },
+        ) {
             Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
                 Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
                     Text(
@@ -1219,7 +1356,7 @@ private fun DayPopup(date: LocalDate, events: List<CalEvent>, onEvent: (CalEvent
                         }
                     }
                 }
-                TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)
+                TextButton(onClick = dismiss, modifier = Modifier.align(Alignment.End)
                     .padding(end = 12.dp).heightIn(min = 48.dp)) { Text("閉じる") }
             }
         }
@@ -1251,8 +1388,10 @@ data class FetchFailureUi(
 @Composable
 internal fun FetchFailureNotice(state: FetchFailureUi) {
     val colors = MaterialTheme.colorScheme
+    // DS-2: 現れるときは上から透明→不透明に降りてくる（場所は即時に確保し、寸法は補間しない）。
+    val entered = rememberEntranceProgress()
     Surface(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp).entrance(entered),
         shape = MaterialTheme.shapes.medium,
         color = colors.errorContainer,
         contentColor = colors.onErrorContainer,
@@ -1272,7 +1411,7 @@ internal fun FetchFailureNotice(state: FetchFailureUi) {
                     contentColor = colors.onErrorContainer, disabledContentColor = colors.onErrorContainer,
                 ),
             ) {
-                Text(if (state.retrying) "再試行中…" else "再試行")
+                BusyLabel(state.retrying, busy = "再試行中…", idle = "再試行")
             }
         }
     }

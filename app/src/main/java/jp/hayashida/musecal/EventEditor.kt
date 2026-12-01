@@ -155,11 +155,9 @@ internal fun EventEditor(
                         modifier = Modifier.heightIn(min = 48.dp),
                         colors = ButtonDefaults.buttonColors(disabledContentColor = colors.onSurfaceVariant),
                     ) {
-                        Text(when {
-                            saving -> "保存中…"
-                            error != null && !error.startsWith("削除できませんでした。") -> "再試行"
-                            else -> "保存"
-                        })
+                        // DS-2: 保存中は文言がクロスフェードで入れ替わり、ゆっくり明滅する。
+                        BusyLabel(saving, busy = "保存中…",
+                            idle = if (error != null && !error.startsWith("削除できませんでした。")) "再試行" else "保存")
                     }
                 }
             }
@@ -170,7 +168,10 @@ internal fun EventEditor(
         ) {
             if (readOnly) Text("読み取り専用の予定です。", color = colors.onSurfaceVariant, style = type.bodyMedium)
             if (error != null) {
-                Surface(shape = MaterialTheme.shapes.medium, color = colors.errorContainer, contentColor = colors.onErrorContainer) {
+                // DS-2: 保存・削除の失敗は、上から降りてくる入場で目に留まるようにする（場所は即時に確保）。
+                val entered = rememberEntranceProgress()
+                Surface(shape = MaterialTheme.shapes.medium, color = colors.errorContainer, contentColor = colors.onErrorContainer,
+                    modifier = Modifier.entrance(entered)) {
                     Text(error, modifier = Modifier.fillMaxWidth().padding(12.dp), style = type.bodyMedium)
                 }
             }

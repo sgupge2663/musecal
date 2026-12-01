@@ -1,7 +1,7 @@
 # MuseCal
 
 ## 再開時の入口（読む順序）
-1. `AGENTS.md`（開発ルール）→ 2. `STATUS.md`（現在地）→ 3. `TASKS.md` / 進行中なら `changes/<slug>/` → 4. 対象領域の `REQUIREMENTS.md` → 5. 決定の経緯は `docs/adr/`
+1. `AGENTS.md`（開発ルール）→ 2. `STATUS.md`（現在地）→ 3. 進行中の `changes/<slug>/` → 4. 対象領域の `REQUIREMENTS.md` → 5. 決定の経緯は `docs/adr/`
 
 Business Calendar 2 風の月表示を持つ、個人用の Android カレンダーアプリ。
 Google カレンダーと直接同期し、Android 標準のカレンダー同期を経由しない設計にするのが最終目的。

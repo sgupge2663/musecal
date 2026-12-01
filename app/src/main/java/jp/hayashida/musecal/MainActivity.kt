@@ -836,8 +836,8 @@ fun MuseCalApp(
             val gridType = remember(type) {
                 GridTypography(
                     date = type.labelLarge.copy(fontWeight = FontWeight.SemiBold, lineHeight = 17.sp, letterSpacing = 0.sp),
-                    event = type.labelSmall.copy(fontWeight = FontWeight.Normal, lineHeight = 12.sp, letterSpacing = 0.sp),
-                    annotation = type.labelSmall.copy(fontSize = 10.sp, lineHeight = 12.sp, letterSpacing = 0.sp),
+                    event = type.labelSmall.copy(fontWeight = FontWeight.Normal, lineHeight = 16.sp, letterSpacing = 0.sp),
+                    annotation = type.labelSmall.copy(fontSize = 10.sp, lineHeight = 14.sp, letterSpacing = 0.sp),
                 )
             }
             val metrics = remember(measurer, density, widthPx, rowHPx, gridType) {

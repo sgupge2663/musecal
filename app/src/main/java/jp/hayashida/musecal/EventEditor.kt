@@ -4,15 +4,22 @@ import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -118,95 +125,207 @@ internal fun EventEditor(
     val end = LocalDateTime.parse(endText)
     val draft = EventDraft(title, start, end, allDay, calendarId, colorId, location, description)
     BackHandler { if (!saving) onCancel() }
-    Surface(Modifier.fillMaxSize(), color = Color.White) {
-    Column(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
-        Row(Modifier.fillMaxWidth().background(Color.Black).padding(8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween) {
-            TextButton(onClick = onCancel, enabled = !saving) { Text("キャンセル", color = Color.White) }
-            Text(if (readOnly) "予定の詳細" else if (editing) "予定の編集" else "予定の作成", color = Color.White, modifier = Modifier.padding(top = 12.dp))
-            TextButton(onClick = { onSave(draft) },
-                enabled = !readOnly && !saving && editReady && draft.valid() && calendars.any { it.calendarId == calendarId }) {
-                Text(if (saving) "保存中…" else if (error != null && !error.startsWith("削除できませんでした。")) "再試行" else "保存", color = Color.White)
-            }
-        }
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (editing && !readOnly && onDelete != null) {
-                OutlinedButton(onClick = { confirmingDelete = true }, enabled = !saving && editReady) { Text("予定を削除", color = MaterialTheme.colorScheme.error) }
-            }
-            if (editing && !readOnly && onEditScope != null) {
-                Text("適用範囲")
-                Row {
-                    EditScope.values().forEach { scope ->
-                        TextButton(onClick = { onEditScope(scope) }, enabled = !saving) {
-                            Text((if (editScope == scope) "● " else "○ ") +
-                                if (scope == EditScope.THIS_EVENT) "この予定のみ" else "すべての予定")
-                        }
+    val colors = MaterialTheme.colorScheme
+    val type = MaterialTheme.typography
+    val canEdit = !saving && !readOnly
+    val fields = OutlinedTextFieldDefaults.colors(
+        disabledTextColor = colors.onSurface,
+        disabledLabelColor = colors.onSurfaceVariant,
+        disabledBorderColor = colors.outlineVariant,
+    )
+    Column(Modifier.fillMaxSize().background(colors.surface).navigationBarsPadding().imePadding()) {
+        Surface(color = colors.surfaceContainer, contentColor = colors.onSurface) {
+            Column(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp)) {
+                Text(
+                    if (readOnly) "予定の詳細" else if (editing) "予定の編集" else "予定の作成",
+                    style = type.headlineSmall,
+                    modifier = Modifier.padding(top = 12.dp),
+                )
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(onClick = onCancel, enabled = !saving, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text(if (readOnly) "閉じる" else "キャンセル")
+                    }
+                    Button(
+                        onClick = { onSave(draft) },
+                        enabled = canEdit && editReady && draft.valid() && calendars.any { it.calendarId == calendarId },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                        colors = ButtonDefaults.buttonColors(disabledContentColor = colors.onSurfaceVariant),
+                    ) {
+                        Text(when {
+                            saving -> "保存中…"
+                            error != null && !error.startsWith("削除できませんでした。") -> "再試行"
+                            else -> "保存"
+                        })
                     }
                 }
             }
-            if (readOnly) Text("読み取り専用の予定です。")
-            if (error != null) Text(error, color = Color(0xFF993300))
-            OutlinedTextField(title, { title = it }, label = { Text("タイトル") }, enabled = !saving && !readOnly, modifier = Modifier.fillMaxWidth())
-            Row { Text("終日", modifier = Modifier.weight(1f).padding(top = 12.dp)); Switch(allDay, { allDay = it }, enabled = !saving && !readOnly) }
-            DateTimeInput("開始", start, allDay, !saving && !readOnly) { startText = it.toString() }
-            DateTimeInput("終了", end, allDay, !saving && !readOnly) { endText = it.toString() }
-            if (!draft.valid()) Text("終了は開始より後にしてください（終日は同日可）。", color = Color.Red)
-            EditorChoice("カレンダー", calendars.firstOrNull { it.calendarId == calendarId }?.label ?: "選択してください", !saving && !readOnly && !calendarLocked) {
-                calendars.forEach { c -> DropdownMenuItem(text = { Text(c.label) }, onClick = { calendarId = c.calendarId; it() }) }
-            }
-            if (calendars.isEmpty()) Text("書き込み可能なカレンダーがありません。")
-            EditorChoice("色", colorId?.let { "● 色 $it" } ?: "色なし（カレンダー色）", !saving && !readOnly) { close ->
-                DropdownMenuItem(text = { Text("色なし（カレンダー色）") }, onClick = { colorId = null; close() })
-                GoogleEventColors.forEach { (id, color) ->
-                    DropdownMenuItem(text = { Text("● 色 $id", color = color) }, onClick = { colorId = id; close() })
+        }
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (readOnly) Text("読み取り専用の予定です。", color = colors.onSurfaceVariant, style = type.bodyMedium)
+            if (error != null) {
+                Surface(shape = MaterialTheme.shapes.medium, color = colors.errorContainer, contentColor = colors.onErrorContainer) {
+                    Text(error, modifier = Modifier.fillMaxWidth().padding(12.dp), style = type.bodyMedium)
                 }
             }
-            OutlinedTextField(location, { location = it }, label = { Text("場所") }, enabled = !saving && !readOnly, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(description, { description = it }, label = { Text("説明") }, enabled = !saving && !readOnly, minLines = 3, modifier = Modifier.fillMaxWidth())
+            if (editing && !readOnly && onEditScope != null) {
+                Column(Modifier.selectableGroup()) {
+                    Text("適用範囲", style = type.titleMedium)
+                    ScopeOption("この予定のみ", editScope == EditScope.THIS_EVENT, !saving) { onEditScope(EditScope.THIS_EVENT) }
+                    ScopeOption("すべての予定", editScope == EditScope.ALL_EVENTS, !saving) { onEditScope(EditScope.ALL_EVENTS) }
+                }
+            }
+            if (editing && !readOnly && onDelete != null) {
+                OutlinedButton(
+                    onClick = { confirmingDelete = true }, enabled = !saving && editReady,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.error),
+                ) { Text("予定を削除") }
+            }
+            OutlinedTextField(title, { title = it }, label = { Text("タイトル") }, enabled = canEdit,
+                colors = fields, modifier = Modifier.fillMaxWidth())
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("終日", style = type.titleMedium, modifier = Modifier.weight(1f))
+                Switch(allDay, { allDay = it }, enabled = canEdit,
+                    modifier = Modifier.semantics { contentDescription = "終日" })
+            }
+            DateTimeInput("開始", start, allDay, canEdit) { startText = it.toString() }
+            DateTimeInput("終了", end, allDay, canEdit) { endText = it.toString() }
+            if (!draft.valid()) {
+                Text("終了は開始より後にしてください（終日は同日可）。", color = colors.error, style = type.bodyMedium)
+            }
+            HorizontalDivider()
+            EditorChoice("カレンダー", calendars.firstOrNull { it.calendarId == calendarId }?.label ?: "選択してください", canEdit && !calendarLocked) { close ->
+                calendars.forEach { calendar ->
+                    DropdownMenuItem(text = { Text(calendar.label) }, onClick = { calendarId = calendar.calendarId; close() })
+                }
+            }
+            if (calendars.isEmpty()) Text("書き込み可能なカレンダーがありません。", color = colors.onSurfaceVariant)
+            EditorChoice("色", colorId?.let { "色 $it" } ?: "カレンダーの色", canEdit,
+                swatch = colorId?.let(GoogleEventColors::get)) { close ->
+                DropdownMenuItem(text = { Text("カレンダーの色") }, onClick = { colorId = null; close() })
+                GoogleEventColors.forEach { (id, color) ->
+                    DropdownMenuItem(
+                        text = { Text("色 $id") }, leadingIcon = { EventColorSwatch(color) },
+                        onClick = { colorId = id; close() },
+                    )
+                }
+            }
+            OutlinedTextField(location, { location = it }, label = { Text("場所") }, enabled = canEdit,
+                colors = fields, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(description, { description = it }, label = { Text("説明") }, enabled = canEdit,
+                minLines = 3, colors = fields, modifier = Modifier.fillMaxWidth())
+
         }
-    }
     }
     if (confirmingDelete && !readOnly && onDelete != null) {
         AlertDialog(
             onDismissRequest = { if (!saving) confirmingDelete = false },
             title = { Text("予定の削除") },
             text = {
-                Column {
+                Column(Modifier.selectableGroup()) {
                     Text("「$deleteTitle」を削除します。削除は取り消せません。")
                     if (recurringDeletion) {
-                        TextButton(onClick = { deleteScope = DeleteScope.THIS_EVENT }) { Text((if (deleteScope == DeleteScope.THIS_EVENT) "● " else "○ ") + "この予定のみ") }
-                        TextButton(onClick = { deleteScope = DeleteScope.ALL_EVENTS }) { Text((if (deleteScope == DeleteScope.ALL_EVENTS) "● " else "○ ") + "すべての予定") }
+                        ScopeOption("この予定のみ", deleteScope == DeleteScope.THIS_EVENT, !saving) { deleteScope = DeleteScope.THIS_EVENT }
+                        ScopeOption("すべての予定", deleteScope == DeleteScope.ALL_EVENTS, !saving) { deleteScope = DeleteScope.ALL_EVENTS }
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { confirmingDelete = false; onDelete(deleteScope) }, enabled = !saving) { Text("削除") } },
-            dismissButton = { TextButton(onClick = { confirmingDelete = false }, enabled = !saving) { Text("キャンセル") } },
+            confirmButton = {
+                Button(
+                    onClick = { confirmingDelete = false; onDelete(deleteScope) }, enabled = !saving,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.error, contentColor = colors.onError),
+                ) { Text("削除") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmingDelete = false }, enabled = !saving,
+                    modifier = Modifier.heightIn(min = 48.dp)) { Text("キャンセル") }
+            },
         )
     }
 
 }
 
 @Composable
-private fun EditorChoice(label: String, value: String, enabled: Boolean, items: @Composable (() -> Unit) -> Unit) {
+private fun ScopeOption(label: String, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .selectable(selected, enabled, Role.RadioButton, onClick),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = null, enabled = enabled)
+        Text(label, modifier = Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@Composable
+private fun EventColorSwatch(color: Color) {
+    Box(Modifier.size(16.dp).background(color, CircleShape))
+}
+
+@Composable
+private fun EditorChoice(
+    label: String,
+    value: String,
+    enabled: Boolean,
+    swatch: Color? = null,
+    items: @Composable (() -> Unit) -> Unit,
+) {
     var expanded by remember { mutableStateOf(false) }
-    Box {
-        OutlinedButton({ expanded = true }, enabled = enabled, modifier = Modifier.fillMaxWidth()) { Text("$label: $value") }
-        DropdownMenu(expanded, { expanded = false }) { items { expanded = false } }
+    Column {
+        Text(label, style = MaterialTheme.typography.titleMedium)
+        Box {
+            OutlinedButton(
+                onClick = { expanded = true },
+                enabled = enabled,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                colors = ButtonDefaults.outlinedButtonColors(disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant),
+            ) {
+                if (swatch != null) {
+                    EventColorSwatch(swatch)
+                    Spacer(Modifier.width(8.dp))
+                }
+                Text(value)
+            }
+            DropdownMenu(expanded, { expanded = false }) { items { expanded = false } }
+        }
     }
 }
 
 @Composable
 private fun DateTimeInput(label: String, value: LocalDateTime, allDay: Boolean, enabled: Boolean, onChange: (LocalDateTime) -> Unit) {
     val context = LocalContext.current
-    Row {
-        Text(label, modifier = Modifier.padding(top = 12.dp, end = 8.dp))
-        OutlinedButton(onClick = {
-            DatePickerDialog(context, { _, y, m, d -> onChange(value.withDayOfMonth(1).withYear(y).withMonth(m + 1).withDayOfMonth(d)) },
-                value.year, value.monthValue - 1, value.dayOfMonth).show()
-        }, enabled = enabled) { Text(value.toLocalDate().toString()) }
-        if (!allDay) OutlinedButton(onClick = {
-            TimePickerDialog(context, { _, h, m -> onChange(value.withHour(h).withMinute(m)) }, value.hour, value.minute, true).show()
-        }, enabled = enabled, modifier = Modifier.padding(start = 8.dp)) { Text(value.format(DateTimeFormatter.ofPattern("HH:mm"))) }
+    val buttonColors = ButtonDefaults.outlinedButtonColors(disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant)
+    Column {
+        Text(label, style = MaterialTheme.typography.titleMedium)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(
+                onClick = {
+                    DatePickerDialog(context, { _, year, month, day ->
+                        onChange(value.withDayOfMonth(1).withYear(year).withMonth(month + 1).withDayOfMonth(day))
+                    }, value.year, value.monthValue - 1, value.dayOfMonth).show()
+                },
+                enabled = enabled, colors = buttonColors,
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics { contentDescription = "${label}日付" },
+            ) { Text(value.toLocalDate().toString()) }
+            if (!allDay) {
+                OutlinedButton(
+                    onClick = {
+                        TimePickerDialog(context, { _, hour, minute ->
+                            onChange(value.withHour(hour).withMinute(minute))
+                        }, value.hour, value.minute, true).show()
+                    },
+                    enabled = enabled, colors = buttonColors,
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics { contentDescription = "${label}時刻" },
+                ) { Text(value.format(DateTimeFormatter.ofPattern("HH:mm"))) }
+            }
+        }
     }
 }

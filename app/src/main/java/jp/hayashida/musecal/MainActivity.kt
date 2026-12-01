@@ -14,11 +14,12 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -31,9 +32,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -41,19 +42,18 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Build
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -68,15 +68,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
@@ -123,31 +129,6 @@ private val BASE_SUNDAY: LocalDate = LocalDate.of(2024, 12, 29)
 private const val WEEK_COUNT = 52 * 6
 private const val VISIBLE_WEEKS = 6
 
-// 行の高さの下限（通常の文字倍率ではこの値。文字倍率を上げると実測した文字の高さに合わせて伸びる）
-// T-107：BC2 スクショ実測（同一端末・921px 幅で約 2.56px/dp）に合わせた値。
-//   BC2：日付行 ≈ 49px ≈ 19dp、予定1行（＝帯の高さ）≈ 34px ≈ 13.3dp。v0.1 は 22dp / 17dp で間延びしていた。
-private val DATE_H_MIN = 19.dp   // 日付数字の行
-private val LINE_H_MIN = 13.dp   // 予定1行
-
-private val GridLine = Color(0xFFDDDDDD)
-private val OutsideBg = Color(0xFFEDEDED)
-private val TodayBg = Color(0xFFFFF4C2)
-private val SundayRed = Color(0xFFD32F2F)
-private val SaturdayBlue = Color(0xFF1E63C4)
-private val WeekNoGray = Color(0xFF9E9E9E)
-
-// T-107：文字の大きさ・太さも BC2 実測に合わせる。
-//   予定文字の字面の高さ BC2 ≈ 27.5px / v0.1 ≈ 31px → 12.5sp × 27.5/31 ≈ 11sp。行送りは帯の高さ 13.3dp に合わせて 13sp。
-//   帯の文字は BC2 では標準の太さ（線幅 ≈ 字高の 12%）。v0.1 は Bold（≈ 29%）で重く見えていたので標準に戻す。
-//   時間指定予定の文字は v0.1 も BC2 も標準の太さで同等（線幅/字高 ≈ 0.165）なので太さは変えない。
-private val CellText = TextStyle(fontSize = 11.sp, lineHeight = 13.sp)
-private val BarText = CellText
-// 日付数字の字面の高さ BC2 ≈ 28px / v0.1 ≈ 30px → 15sp。
-private val DateText = TextStyle(fontSize = 15.sp, lineHeight = 17.sp)   // 17sp + 上下 1dp ずつ = 19dp
-private val DateTextToday = DateText.copy(fontWeight = FontWeight.Bold)
-private val WeekNoText = TextStyle(fontSize = 10.sp, lineHeight = 12.sp)
-private val MoreText = TextStyle(fontSize = 10.sp, lineHeight = 12.sp)   // 予定1行（13sp）の中に収める
-
 private fun sundayOf(d: LocalDate): LocalDate = d.minusDays((d.dayOfWeek.value % 7).toLong())
 private fun weekIndexOf(d: LocalDate): Int =
     (ChronoUnit.DAYS.between(BASE_SUNDAY, sundayOf(d)) / 7).toInt().coerceIn(0, WEEK_COUNT - 1)
@@ -165,8 +146,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            statusBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.auto(0xE6FFFFFF.toInt(), 0x8010141C.toInt()),
         )
         // 保存済みアカウントの読み出しをメインスレッドから外し、Composition の準備と並行する。
         var auth by mutableStateOf<CalendarAuth?>(null)
@@ -200,7 +181,7 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            MaterialTheme(colorScheme = lightColorScheme()) {
+            MuseCalTheme {
                 auth?.let { MuseCalRoot(it, today) }
             }
         }
@@ -664,74 +645,80 @@ internal fun SignInScreen(auth: CalendarAuth, onSignedIn: () -> Unit) {
     var signingIn by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
-    Column(Modifier.fillMaxSize().background(Color.White)) {
+    val colors = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxSize().background(colors.surface).navigationBarsPadding()) {
         Row(
-            Modifier.fillMaxWidth().background(Color.Black).statusBarsPadding().height(56.dp)
-                .padding(horizontal = 16.dp),
+            Modifier.fillMaxWidth().background(colors.surfaceContainer).statusBarsPadding()
+                .heightIn(min = 56.dp).padding(horizontal = 24.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("MuseCal", color = Color.White, fontSize = 22.sp)
+            Text("MuseCal", style = MaterialTheme.typography.titleLarge, color = colors.onSurface)
         }
-        Column(
-            Modifier.fillMaxSize().padding(horizontal = 32.dp),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Text("MuseCal", fontSize = 32.sp, fontWeight = FontWeight.Bold, color = Color(0xFF111111))
-            Spacer(Modifier.height(16.dp))
-            Text(
-                "Google カレンダーから直接予定を読み込むカレンダーです。\n" +
-                    "予定を表示するには、Google アカウントでログインしてください。\n" +
-                    "アクセスはカレンダーの読み取り専用です。",
-                fontSize = 14.sp, color = Color(0xFF444444), textAlign = TextAlign.Center,
-            )
-            Spacer(Modifier.height(32.dp))
-            Button(
-                onClick = {
-                    val act = activity ?: return@Button
-                    signingIn = true
-                    error = null
-                    scope.launch {
-                        val result = auth.signIn(act)
-                        signingIn = false
-                        result.fold(
-                            onSuccess = { onSignedIn() },
-                            onFailure = { e ->
-                                // キャンセルはエラーとして見せない
-                                if (e !is GetCredentialCancellationException) {
-                                    error = "ログインできませんでした: ${e.message}"
-                                }
-                            },
-                        )
-                    }
-                },
-                enabled = !signingIn && activity != null,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = Color.Black, contentColor = Color.White,
-                ),
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Column(
+                Modifier.padding(horizontal = 32.dp).verticalScroll(rememberScrollState()).padding(vertical = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text(if (signingIn) "ログイン中…" else "Google でログイン", fontSize = 16.sp)
-            }
-            error?.let {
+                Text("Google カレンダー連携", style = MaterialTheme.typography.headlineMedium,
+                    color = colors.onSurface, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(16.dp))
-                Text(it, fontSize = 13.sp, color = SundayRed, textAlign = TextAlign.Center)
+                Text(
+                    "Google アカウントでログインすると、カレンダーの予定を表示・編集できます。",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = colors.onSurfaceVariant, textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(24.dp))
+                Button(
+                    onClick = {
+                        val act = activity ?: return@Button
+                        signingIn = true
+                        error = null
+                        scope.launch {
+                            val result = auth.signIn(act)
+                            signingIn = false
+                            result.fold(
+                                onSuccess = { onSignedIn() },
+                                onFailure = { e ->
+                                    // キャンセルはエラーとして見せない
+                                    if (e !is GetCredentialCancellationException) {
+                                        error = "ログインできませんでした: ${e.message}"
+                                    }
+                                },
+                            )
+                        }
+                    },
+                    enabled = !signingIn && activity != null,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    colors = ButtonDefaults.buttonColors(disabledContentColor = colors.onSurfaceVariant),
+                ) {
+                    Text(if (signingIn) "ログイン中…" else "Google でログイン")
+                }
+                error?.let {
+                    Spacer(Modifier.height(16.dp))
+                    Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.error, textAlign = TextAlign.Center)
+                }
             }
         }
     }
 }
 
-/** 月グリッドの寸法。文字倍率込みの実測値から行の高さと1セルの表示行数を決める（T-103）。 */
-private class GridMetrics(val measurer: TextMeasurer, density: Density, widthPx: Float, val rowHPx: Float) {
-    val px1 = density.density                     // 1dp
+/** 6週間表示のためのコンパクトな文字組み。Chrome と同じ書体で行間を詰める。 */
+private data class GridTypography(val date: TextStyle, val event: TextStyle, val annotation: TextStyle)
+
+private class GridMetrics(
+    val measurer: TextMeasurer,
+    density: Density,
+    widthPx: Float,
+    rowHPx: Float,
+    val type: GridTypography,
+) {
+    val px1 = density.density
     val cellW = widthPx / 7f
-    val cellTextH: Float = measurer.measure("あg", CellText, density = density).size.height.toFloat()
-    val lineH: Float = maxOf(with(density) { LINE_H_MIN.toPx() }, cellTextH + px1)
-    val dateH: Float = maxOf(
-        with(density) { DATE_H_MIN.toPx() },
-        measurer.measure("30", DateText, density = density).size.height + 2 * px1,
-    )
-    /** 1セルに収まる予定の行数（0 もありうる。その場合は予定を描かない）。 */
-    val cap: Int = ((rowHPx - dateH) / lineH).toInt().coerceAtLeast(0)
+    private val eventHeight = measurer.measure("あg", type.event, density = density).size.height
+    val lineH = maxOf(14 * px1, eventHeight + 2 * px1)
+    val dateH = maxOf(22 * px1,
+        measurer.measure("30", type.date, density = density).size.height + 5 * px1)
+    val cap = ((rowHPx - dateH) / lineH).toInt().coerceAtLeast(0)
 }
 
 @Composable
@@ -790,58 +777,72 @@ fun MuseCalApp(
         scope.launch { listState.animateScrollToItem(weekIndexOf(m.atDay(1))) }
     }
 
-    Column(Modifier.fillMaxSize().background(Color.White)) {
-        // ヘッダー
-        Row(
-            Modifier.fillMaxWidth().background(Color.Black).statusBarsPadding().height(56.dp).padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            HeaderButton("‹") { scrollToMonth(displayMonthState.value.minusMonths(1)) }
-            MonthTitle { displayMonthState.value }
-            HeaderButton("›") { scrollToMonth(displayMonthState.value.plusMonths(1)) }
-            Spacer(Modifier.weight(1f))
-            // 押した時点の現在日へ（T-102）
-            if (onCreate != null) HeaderButton("＋", onCreate)
-            HeaderButton("今日") { scrollToMonth(YearMonth.from(todayState.value)) }
-        }
-        // V1-1：ログイン中アカウントの表示とサインアウト（ヘッダーの黒基調に続く細い帯）
-        Row(
-            Modifier.fillMaxWidth().background(Color.Black).padding(horizontal = 16.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                accountEmail, color = Color(0xFFBBBBBB), fontSize = 12.sp,
-                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
-            )
-            // V1-4a：今すぐ同期（同期中は押せず「同期中…」。最終取得日時を左に出す）
-            sync?.let { SyncNowControl(it) }
-            Text(
-                "サインアウト", color = Color.White, fontSize = 12.sp,
-                modifier = Modifier.clickable(onClick = onSignOut).padding(horizontal = 8.dp, vertical = 2.dp),
-            )
+    val colors = MaterialTheme.colorScheme
+    val type = MaterialTheme.typography
+    val weekdays = LocalWeekdayColors.current
+    Column(Modifier.fillMaxSize().background(colors.surface)) {
+        Column(Modifier.fillMaxWidth().background(colors.surfaceContainer).statusBarsPadding()) {
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                MonthArrow("‹", "前の月") { scrollToMonth(displayMonthState.value.minusMonths(1)) }
+                MonthTitle({ displayMonthState.value }, Modifier.weight(1f))
+                MonthArrow("›", "次の月") { scrollToMonth(displayMonthState.value.plusMonths(1)) }
+                TextButton(onClick = { scrollToMonth(YearMonth.from(todayState.value)) },
+                    modifier = Modifier.heightIn(min = 48.dp)) { Text("今日") }
+                if (onCreate != null) {
+                    IconButton(onClick = onCreate, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
+                        Icon(Icons.Filled.Add, contentDescription = "予定を作成", tint = colors.primary)
+                    }
+                }
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(accountEmail, color = colors.onSurfaceVariant, style = type.labelMedium,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    sync?.fetchedAt?.let {
+                        val time = it.atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("M/d HH:mm"))
+                        Text("最終取得 $time", color = colors.onSurfaceVariant, style = type.labelMedium)
+                    }
+                }
+                sync?.let { SyncNowControl(it) }
+                TextButton(onClick = onSignOut, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text("サインアウト")
+                }
+            }
         }
         failure?.let {
             FetchFailureNotice(it)
             if (it.fetchedAt == null) return@Column
         }
-        // 曜日ヘッダー（固定）
-        Row(Modifier.fillMaxWidth().background(Color.White).padding(vertical = 4.dp)) {
-            listOf("日", "月", "火", "水", "木", "金", "土").forEachIndexed { i, s ->
-                Text(
-                    s, fontSize = 13.sp, modifier = Modifier.weight(1f).padding(start = 6.dp),
-                    color = when (i) { 0 -> SundayRed; 6 -> SaturdayBlue; else -> Color(0xFF444444) },
-                )
+        Row(Modifier.fillMaxWidth().background(colors.surfaceContainerLow).padding(vertical = 5.dp)) {
+            listOf("日", "月", "火", "水", "木", "金", "土").forEachIndexed { i, day ->
+                Text(day, style = type.labelMedium, modifier = Modifier.weight(1f), textAlign = TextAlign.Center,
+                    color = weekdays.forColumn(i, colors.onSurfaceVariant))
             }
         }
-        HorizontalDivider(color = GridLine)
+        HorizontalDivider(color = colors.outlineVariant)
 
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             val density = LocalDensity.current
             val measurer = rememberTextMeasurer(cacheSize = 512)
             val widthPx = constraints.maxWidth.toFloat()
-            val rowHPx = constraints.maxHeight / VISIBLE_WEEKS.toFloat()
-            val metrics = remember(measurer, density, widthPx, rowHPx) { GridMetrics(measurer, density, widthPx, rowHPx) }
-            val rowH = with(density) { rowHPx.toDp() }
+            val rowHPx = constraints.maxHeight / VISIBLE_WEEKS
+            val extraPixels = constraints.maxHeight % VISIBLE_WEEKS
+            val gridType = remember(type) {
+                GridTypography(
+                    date = type.labelLarge.copy(fontWeight = FontWeight.SemiBold, lineHeight = 17.sp, letterSpacing = 0.sp),
+                    event = type.labelSmall.copy(fontWeight = FontWeight.Normal, lineHeight = 12.sp, letterSpacing = 0.sp),
+                    annotation = type.labelSmall.copy(fontSize = 10.sp, lineHeight = 12.sp, letterSpacing = 0.sp),
+                )
+            }
+            val metrics = remember(measurer, density, widthPx, rowHPx, gridType) {
+                GridMetrics(measurer, density, widthPx, rowHPx.toFloat(), gridType)
+            }
             val todayP = remember(todayState) { { todayState.value } }
             val selectedP = remember { { selected } }
             val monthP = remember { { displayMonthState.value } }
@@ -851,17 +852,16 @@ fun MuseCalApp(
             val renderCache = remember(index, metrics) { HashMap<LocalDate, WeekRender>() }
             LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
                 items(count = WEEK_COUNT, key = { it }, contentType = { 0 }) { i ->
+                    // 端数を6行に分配し、週境界では余分な7行目が覗かないようにする。
+                    val rowHeight = rowHPx + if (i % VISIBLE_WEEKS < extraPixels) 1 else 0
+                    val rowH = with(density) { rowHeight.toDp() }
                     WeekRow(
                         weekStart = weekStartOf(i), rowH = rowH, metrics = metrics, index = index, cache = renderCache,
                         today = todayP, selected = selectedP, displayMonth = monthP, onDayClick = onDayClick,
+                        colors = colors, weekdays = weekdays,
                     )
                 }
             }
-            FloatingActionButton(
-                onClick = { Toast.makeText(context, "v0 では新規作成は未対応です", Toast.LENGTH_SHORT).show() },
-                shape = CircleShape, containerColor = Color.Black, contentColor = Color.White,
-                modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
-            ) { Text("+", fontSize = 30.sp) }
         }
 
         CalendarTabBar(tabs, hidden) { id ->
@@ -884,33 +884,35 @@ data class SyncUi(
 
 @Composable
 private fun SyncNowControl(s: SyncUi) {
-    if (s.fetchedAt != null) {
-        Text("最終取得 ${s.fetchedAt.atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("M/d HH:mm"))}",
-            color = Color(0xFFBBBBBB), fontSize = 11.sp, maxLines = 1)
+    TextButton(
+        onClick = s.onSyncNow, enabled = s.enabled && !s.syncing,
+        modifier = Modifier.heightIn(min = 48.dp),
+        colors = ButtonDefaults.textButtonColors(disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant),
+    ) {
+        Text(if (s.syncing) "同期中…" else "今すぐ同期")
     }
-    val canPress = s.enabled && !s.syncing
-    Text(
-        if (s.syncing) "同期中…" else "今すぐ同期",
-        color = if (canPress) Color.White else Color(0xFF777777), fontSize = 12.sp, maxLines = 1,
-        modifier = Modifier.clickable(enabled = canPress, onClick = s.onSyncNow).padding(horizontal = 8.dp, vertical = 2.dp),
-    )
 }
 
 @Composable
-private fun MonthTitle(month: () -> YearMonth) {
+private fun MonthTitle(month: () -> YearMonth, modifier: Modifier) {
     val m = month()
     Text(
-        "${m.year}年${m.monthValue}月",
-        color = Color.White, fontSize = 22.sp, modifier = Modifier.padding(horizontal = 4.dp),
+        "${m.year}年${m.monthValue}月", modifier = modifier.semantics { heading() },
+        style = MaterialTheme.typography.titleLarge,
+        color = MaterialTheme.colorScheme.onSurface,
     )
 }
 
 @Composable
-private fun HeaderButton(label: String, onClick: () -> Unit) {
-    Box(
-        Modifier.clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 8.dp),
-        contentAlignment = Alignment.Center,
-    ) { Text(label, color = Color.White, fontSize = if (label.length == 1) 26.sp else 16.sp) }
+private fun MonthArrow(symbol: String, label: String, onClick: () -> Unit) {
+    IconButton(
+        onClick = onClick,
+        modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).semantics {
+            contentDescription = label
+        },
+    ) {
+        Text(symbol, style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary)
+    }
 }
 
 // ---------- 週1行の描画（T-105：事前計算＋1ノード描画） ----------
@@ -926,6 +928,7 @@ private class PlacedText(val layout: TextLayoutResult, val x: Float, val y: Floa
 private class BarDraw(
     val left: Float, val top: Float, val width: Float, val height: Float,
     val color: Color, val textColor: Color, val text: PlacedText,
+    val roundStart: Boolean, val roundEnd: Boolean,
 )
 
 private class TimedDraw(val col: Int, val color: Color, val text: PlacedText)
@@ -933,7 +936,6 @@ private class TimedDraw(val col: Int, val color: Color, val text: PlacedText)
 private class WeekRender(
     val dates: List<LocalDate>,
     val dayNum: List<TextLayoutResult>,
-    val dayNumBold: List<TextLayoutResult>,
     val weekNo: TextLayoutResult,
     val bars: List<BarDraw>,
     val timed: List<TimedDraw>,
@@ -945,7 +947,6 @@ private class WeekRender(
  * 1行に収まる分だけを、文字（語）の境界で切って測る（T-106）。
  * softWrap=true・maxLines=1 にすると、Android の改行処理が「収まる最後の文字/語」で1行目を終え、
  * 2行目以降は描かれない。v0 の softWrap=false＋Clip は文字の途中で切れていた。
- * BC2 も省略記号は付けず語・文字の境界で切っている（「異文化交」「大掃除」「itto 講師」）ので、それに合わせる。
  */
 private fun TextMeasurer.fitOneLine(text: String, style: TextStyle, maxWidthPx: Float): TextLayoutResult =
     measure(
@@ -986,18 +987,18 @@ private fun buildWeekRender(weekStart: LocalDate, index: EventIndex, m: GridMetr
             val ev = seg.event
             val realStart = dates[runStart] == ev.startDate
             val realEnd = dates[runEnd] == ev.endDateInclusive
-            // T-107：BC2 の帯はセルの罫線ぎりぎりまで塗り、隣の帯との間は罫線1本分だけ（実測 ≈ 3px）。
-            // v0.1 は始端 1dp・終端 2dp 内側へ寄せていて、罫線と合わせて ≈ 9px の白い隙間が出ていた。
-            // 罫線は各セルの右端 1dp に引かれるので、帯の終端だけ 1dp 手前で止める（角丸は BC2 にも無いので付けない）。
-            val left = cw * runStart
-            val width = cw * (runEnd - runStart + 1) - (if (realEnd) px else 0f)
+            // 日をまたぐ途中はセル境界まで描き、予定の始端と終端だけに余白と角丸を付ける。
+            val left = cw * runStart + if (realStart) px else 0f
+            val right = cw * (runEnd + 1) - if (realEnd) px else 0f
+            val width = right - left
             val top = rowTop(seg.lane)
             val height = m.lineH - px
-            val t = measurer.fitOneLine(ev.title, BarText, width - 4 * px)
+            val t = measurer.fitOneLine(ev.title, m.type.event, width - 5 * px)
             val color = ev.baseColor
             bars += BarDraw(
                 left, top, width, height, color, textOnBar(color),
-                PlacedText(t, left + 3 * px, top + (height - t.size.height) / 2f),   // 文字の左端は v0.1 と同じ位置（帯を 1dp 左へ広げた分だけ余白を足す）
+                PlacedText(t, left + 3 * px, top + (height - t.size.height) / 2f),
+                realStart, realEnd,
             )
             c++
         }
@@ -1009,84 +1010,90 @@ private fun buildWeekRender(weekStart: LocalDate, index: EventIndex, m: GridMetr
         val firstRow = layout.firstFreeRow[c]
         for (i in 0 until visibleTimedCounts[c]) {
             val ev = layout.timed[c][i]
-            val t = measurer.fitOneLine(ev.title, CellText, cw - 5 * px)
+            val t = measurer.fitOneLine(ev.title, m.type.event, cw - 5 * px)
             timed += TimedDraw(c, ev.baseColor, PlacedText(t, cw * c + 3 * px, rowTop(firstRow + i) + (m.lineH - t.size.height) / 2f))
         }
     }
 
     val more = List(7) { c ->
         if (hiddenCount[c] > 0 && cap >= 1) {
-            val t = measurer.fitOneLine("+${hiddenCount[c]}", MoreText, cw - 5 * px)
+            val t = measurer.fitOneLine("+${hiddenCount[c]}", m.type.annotation, cw - 5 * px)
             PlacedText(t, cw * c + 3 * px, rowTop(cap - 1) + (m.lineH - t.size.height) / 2f)
         } else null
     }
 
     return WeekRender(
         dates = dates,
-        dayNum = dates.map { measurer.measure(it.dayOfMonth.toString(), DateText) },
-        dayNumBold = dates.map { measurer.measure(it.dayOfMonth.toString(), DateTextToday) },
+        dayNum = dates.map { measurer.measure(it.dayOfMonth.toString(), m.type.date) },
         // ISO 週番号：その行の月曜で数える（BC2 と同じく 2026-11-01 の行 = 45）
-        weekNo = measurer.measure(dates[1].get(IsoFields.WEEK_OF_WEEK_BASED_YEAR).toString(), WeekNoText),
+        weekNo = measurer.measure(dates[1].get(IsoFields.WEEK_OF_WEEK_BASED_YEAR).toString(), m.type.annotation),
         bars = bars, timed = timed, more = more,
     )
 }
 
 private fun DrawScope.drawWeek(
     r: WeekRender, m: GridMetrics, today: LocalDate, selected: LocalDate?, month: YearMonth,
+    colors: ColorScheme, weekdays: WeekdayColors,
 ) {
     val px = m.px1
     val cw = m.cellW
-    val bg = Array(7) { c ->
-        val d = r.dates[c]
-        when {
-            d == selected -> Color.Black
-            d == today -> TodayBg
-            YearMonth.from(d) != month -> OutsideBg
-            else -> Color.White
-        }
+    val backgrounds = Array(7) { c ->
+        if (YearMonth.from(r.dates[c]) == month) colors.surface else colors.surfaceContainerLow
     }
-    // 1) セル背景・罫線・日付・週番号
     for (c in 0..6) {
-        drawRect(bg[c], topLeft = Offset(cw * c, 0f), size = Size(cw, size.height))
-        val x = cw * (c + 1) - px / 2
-        drawLine(GridLine, Offset(x, 0f), Offset(x, size.height), px)
-    }
-    drawLine(GridLine, Offset(0f, size.height - px / 2), Offset(size.width, size.height - px / 2), px)
-    for (c in 0..6) {
-        val d = r.dates[c]
-        val isSel = d == selected
-        val numColor = when {
-            isSel -> Color.White
-            c == 0 -> SundayRed
-            c == 6 -> SaturdayBlue
-            else -> Color(0xFF333333)
+        val left = cw * c
+        val right = cw * (c + 1)
+        val date = r.dates[c]
+        val isSelected = date == selected
+        val isToday = date == today
+        val outside = YearMonth.from(date) != month
+        drawRect(backgrounds[c], topLeft = Offset(left, 0f), size = Size(cw, size.height))
+        if (c < 6) {
+            val x = right - px / 2
+            drawLine(colors.outlineVariant, Offset(x, 0f), Offset(x, size.height), px)
         }
-        val outside = YearMonth.from(d) != month && !isSel
-        val num = if (d == today) r.dayNumBold[c] else r.dayNum[c]
-        drawText(num, color = if (outside) numColor.copy(alpha = 0.6f) else numColor, topLeft = Offset(cw * c + 4 * px, 2 * px))
-        if (c == 0) {
-            drawText(
-                r.weekNo, color = if (isSel) Color(0xFFBBBBBB) else WeekNoGray,
-                topLeft = Offset(cw * c + 4 * px + num.size.width + 8 * px, 2 * px),
+
+        val number = r.dayNum[c]
+        val numberY = (m.dateH - number.size.height) / 2
+        val numberX = left + 6 * px
+        if (isSelected || isToday) {
+            drawRoundRect(
+                color = if (isSelected) colors.primary else colors.primaryContainer,
+                topLeft = Offset(numberX - 4 * px, numberY - px),
+                size = Size(number.size.width + 8 * px, number.size.height + 2 * px),
+                cornerRadius = CornerRadius(8 * px),
             )
         }
-    }
-    // 2) 色帯
-    for (b in r.bars) {
-        drawRect(b.color, topLeft = Offset(b.left, b.top), size = Size(b.width, b.height))
-        drawText(b.text.layout, color = b.textColor, topLeft = Offset(b.text.x, b.text.y))
-    }
-    // 3) 単日の時間指定予定 ＋ +n
-    for (t in r.timed) {
-        drawText(t.text.layout, color = textShade(t.color, bg[t.col]), topLeft = Offset(t.text.x, t.text.y))
-    }
-    r.more.forEachIndexed { c, t ->
-        if (t != null) {
-            drawText(
-                t.layout, color = if (bg[c] == Color.Black) Color(0xFFCCCCCC) else Color(0xFF777777),
-                topLeft = Offset(t.x, t.y),
-            )
+        val dateColor = when {
+            isSelected -> colors.onPrimary
+            isToday -> colors.onPrimaryContainer
+            outside -> colors.onSurfaceVariant
+            else -> weekdays.forColumn(c, colors.onSurface)
         }
+        drawText(number, color = dateColor, topLeft = Offset(numberX, numberY))
+        if (c == 0 && cw >= number.size.width + r.weekNo.size.width + 16 * px) {
+            drawText(r.weekNo, color = colors.onSurfaceVariant,
+                topLeft = Offset(right - r.weekNo.size.width - 4 * px, (m.dateH - r.weekNo.size.height) / 2))
+        }
+    }
+    drawLine(colors.outlineVariant, Offset(0f, size.height - px / 2), Offset(size.width, size.height - px / 2), px)
+
+    val endRadius = CornerRadius(3 * px)
+    val barPath = Path()
+    for (bar in r.bars) {
+        val start = if (bar.roundStart) endRadius else CornerRadius.Zero
+        val end = if (bar.roundEnd) endRadius else CornerRadius.Zero
+        barPath.rewind()
+        barPath.addRoundRect(RoundRect(bar.left, bar.top, bar.left + bar.width, bar.top + bar.height, start, end, end, start))
+        drawPath(barPath, bar.color)
+        drawText(bar.text.layout, color = bar.textColor, topLeft = Offset(bar.text.x, bar.text.y))
+    }
+    for (timed in r.timed) {
+        drawText(timed.text.layout, color = textShade(timed.color, backgrounds[timed.col]),
+            topLeft = Offset(timed.text.x, timed.text.y))
+    }
+    for (more in r.more) {
+        if (more != null) drawText(more.layout, color = colors.onSurfaceVariant, topLeft = Offset(more.x, more.y))
     }
 }
 
@@ -1101,6 +1108,8 @@ private fun WeekRow(
     selected: () -> LocalDate?,
     displayMonth: () -> YearMonth,
     onDayClick: (LocalDate) -> Unit,
+    colors: ColorScheme,
+    weekdays: WeekdayColors,
 ) {
     val render = remember(weekStart, index, metrics) {
         cache.getOrPut(weekStart) { buildWeekRender(weekStart, index, metrics) }
@@ -1116,38 +1125,38 @@ private fun WeekRow(
                     click(weekStart.plusDays(col.toLong()))
                 }
             }
-            .drawBehind { drawWeek(render, metrics, today(), selected(), displayMonth()) }
+            .drawBehind { drawWeek(render, metrics, today(), selected(), displayMonth(), colors, weekdays) }
     )
 }
 
 @Composable
 private fun CalendarTabBar(tabs: List<CalendarTab>, hidden: Set<String>, onToggle: (String) -> Unit) {
-    // v0 は各タブの幅が中身任せで、下線（fillMaxWidth）が横スクロールの無制限幅の中で幅0になり見えなかった（§7 差異3）。
-    // BC2 と同じく、タブを等幅（画面に最大5つ）にして、カレンダー色の下線をタブ幅いっぱいに引く。
-    BoxWithConstraints(Modifier.fillMaxWidth().background(Color.Black).navigationBarsPadding()) {
-        val tabW = maxWidth / tabs.size.coerceIn(1, 5)
-        Row(Modifier.horizontalScroll(rememberScrollState())) {
+    val colors = MaterialTheme.colorScheme
+    val shape = MaterialTheme.shapes.small
+    BoxWithConstraints(Modifier.fillMaxWidth().background(colors.surfaceContainer).navigationBarsPadding()) {
+        val tabWidth = maxWidth / tabs.size.coerceIn(1, 5)
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 2.dp)) {
             tabs.forEach { tab ->
-                val name = tab.label
-                val color = tab.color
-                val off = tab.calendarId in hidden
+                val visible = tab.calendarId !in hidden
                 Column(
-                    Modifier.width(tabW).clickable { onToggle(tab.calendarId) }.padding(top = 10.dp),
+                    Modifier.width(tabWidth.coerceAtLeast(52.dp)).padding(horizontal = 2.dp).clip(shape)
+                        .background(if (visible) colors.secondaryContainer else colors.surfaceContainer)
+                        .toggleable(value = visible, role = Role.Switch, onValueChange = { onToggle(tab.calendarId) })
+                        .heightIn(min = 48.dp).padding(horizontal = 6.dp, vertical = 4.dp),
+                    verticalArrangement = Arrangement.Center,
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(
-                        name, fontSize = 15.sp, maxLines = 1, softWrap = true, overflow = TextOverflow.Clip,
-                        textAlign = TextAlign.Center,
-                        color = if (off) Color(0xFF777777) else Color.White,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp),
+                        tab.label, style = MaterialTheme.typography.labelMedium, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        color = if (visible) colors.onSecondaryContainer else colors.onSurfaceVariant,
                     )
-                    Spacer(Modifier.height(8.dp))
-                    // 下線はカレンダー色（§6・BC2 と同じ）。非表示中のカレンダーは文字を灰色にし、下線は薄くする
-                    Box(
-                        Modifier.fillMaxWidth().padding(horizontal = 2.dp).height(4.dp)
-                            .background(if (off) color.copy(alpha = 0.35f) else color)
-                    )
-                    Spacer(Modifier.height(6.dp))
+                    if (visible) {
+                        Spacer(Modifier.height(4.dp))
+                        Box(Modifier.fillMaxWidth().height(3.dp).background(tab.color, CircleShape))
+                    } else {
+                        Text("非表示", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                    }
                 }
             }
         }
@@ -1172,79 +1181,50 @@ private val DOW_JA = mapOf(
 
 @Composable
 private fun DayPopup(date: LocalDate, events: List<CalEvent>, onEvent: (CalEvent) -> Unit = {}, onDismiss: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val type = MaterialTheme.typography
     Dialog(onDismissRequest = onDismiss) {
-        Surface(shape = RoundedCornerShape(14.dp), color = Color.White, shadowElevation = 8.dp) {
-            Column(Modifier.padding(vertical = 14.dp)) {
-                // 見出し：「N 予定」＋右に 編集（レンチ）・表示切替・＋（§2。v0.1 は見た目のみ、押下時の挙動は未定）
-                Row(Modifier.padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("${events.size} 予定", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.weight(1f))
-                    PopupHeaderIcon { Icon(Icons.Filled.Build, contentDescription = "編集", tint = PopupIconTint) }
-                    PopupHeaderIcon { DottedSquareIcon() }
-                    PopupHeaderIcon { Icon(Icons.Filled.Add, contentDescription = "予定を追加", tint = PopupIconTint) }
-                }
-                Text(
-                    "${date.year}年${date.monthValue}月${date.dayOfMonth}日（${DOW_JA[date.dayOfWeek]}）",
-                    fontSize = 13.sp, color = Color(0xFF666666),
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                )
-                HorizontalDivider(Modifier.padding(top = 10.dp), color = GridLine)
-                if (events.isEmpty()) {
+        Surface(shape = MaterialTheme.shapes.extraLarge, color = colors.surfaceContainerHigh) {
+            Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
+                Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
                     Text(
-                        "この日に予定がありません", color = Color(0xFF777777),
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 20.dp),
+                        "${date.year}年${date.monthValue}月${date.dayOfMonth}日（${DOW_JA[date.dayOfWeek]}）",
+                        style = type.titleLarge, color = colors.onSurface,
                     )
+                    Text("${events.size}件の予定", style = type.bodyMedium, color = colors.onSurfaceVariant)
+                }
+                HorizontalDivider(color = colors.outlineVariant)
+                if (events.isEmpty()) {
+                    Text("この日に予定がありません", style = type.bodyMedium, color = colors.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp))
                 } else {
-                    LazyColumn(Modifier.heightIn(max = 440.dp)) {
-                        items(events) { e ->
+                    LazyColumn(Modifier.weight(1f, fill = false).heightIn(max = 440.dp)) {
+                        items(events) { event ->
                             Row(
-                                Modifier.fillMaxWidth().height(IntrinsicSize.Min).clickable { onEvent(e) }.padding(horizontal = 16.dp, vertical = 7.dp),
-                                horizontalArrangement = Arrangement.Start,
+                                Modifier.fillMaxWidth().height(IntrinsicSize.Min).heightIn(min = 48.dp)
+                                    .clickable(role = Role.Button) { onEvent(event) }
+                                    .padding(horizontal = 20.dp, vertical = 8.dp),
                             ) {
-                                Box(Modifier.width(5.dp).fillMaxHeight().background(e.baseColor, RoundedCornerShape(2.dp)))
-                                Column(Modifier.padding(start = 10.dp)) {
-                                    Text(timeLabel(e), fontSize = 13.sp, color = Color(0xFF555555))
-                                    Text(
-                                        e.title, fontSize = 16.sp, color = Color(0xFF111111),
-                                        maxLines = 2, overflow = TextOverflow.Ellipsis,
-                                    )
-                                    if (e.location.isNotEmpty()) {
-                                        Text(e.location, fontSize = 12.sp, color = Color(0xFF777777), maxLines = 2)
+                                Box(Modifier.width(4.dp).fillMaxHeight().background(event.baseColor, CircleShape))
+                                Column(Modifier.padding(start = 12.dp)) {
+                                    Text(timeLabel(event), style = type.labelMedium, color = colors.onSurfaceVariant)
+                                    Text(event.title, style = type.titleMedium, color = colors.onSurface,
+                                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    if (event.location.isNotEmpty()) {
+                                        Text(event.location, style = type.bodyMedium, color = colors.onSurfaceVariant, maxLines = 2)
                                     }
-                                    Text(e.calendarName, fontSize = 11.sp, color = Color(0xFF999999))
+                                    Text(event.calendarName, style = type.labelMedium, color = colors.onSurfaceVariant)
                                 }
                             }
                         }
                     }
                 }
+                TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)
+                    .padding(end = 12.dp).heightIn(min = 48.dp)) { Text("閉じる") }
             }
         }
     }
 }
-
-private val PopupIconTint = Color(0xFF666666)
-
-/** 見出しのアイコン枠。v0.1 は見た目のみなので押せる見た目（波紋）は付けない。 */
-@Composable
-private fun PopupHeaderIcon(content: @Composable () -> Unit) {
-    Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) { content() }
-}
-
-/** 表示切替アイコン（BC2 の点線の四角）。標準アイコンに無いので描く。 */
-@Composable
-private fun DottedSquareIcon() {
-    Canvas(Modifier.size(22.dp).semantics { contentDescription = "表示切替" }) {
-        val n = 5
-        val step = size.width / (n - 1)
-        val r = 1.3.dp.toPx()
-        for (i in 0 until n) for (j in 0 until n) {
-            val onEdge = i == 0 || j == 0 || i == n - 1 || j == n - 1
-            val center = i == n / 2 && j == n / 2
-            if (onEdge || center) drawCircle(PopupIconTint, r, Offset(i * step, j * step))
-        }
-    }
-}
-
 
 /** 取得エラーの詳細レスポンスやアカウント情報を画面に漏らさず、次の操作を示す。 */
 internal fun fetchFailureMessage(error: Throwable): String = when {
@@ -1270,18 +1250,30 @@ data class FetchFailureUi(
 
 @Composable
 internal fun FetchFailureNotice(state: FetchFailureUi) {
-    Column(Modifier.fillMaxWidth().background(Color(0xFFFFF3E0)).padding(16.dp)) {
-        Text(state.message, color = Color(0xFF663C00), fontSize = 14.sp)
-        Text(
-            state.fetchedAt?.let {
-                val date = java.time.format.DateTimeFormatter.ofPattern("M/d HH:mm")
-                    .withZone(ZoneId.systemDefault()).format(it)
-                "最終取得 $date の予定を表示しています。最新ではない可能性があります。"
-            } ?: "予定はまだ取得できていません。",
-            color = Color(0xFF663C00), fontSize = 14.sp,
-        )
-        androidx.compose.material3.TextButton(onClick = state.onRetry, enabled = !state.retrying) {
-            Text(if (state.retrying) "再試行中…" else "再試行")
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+        shape = MaterialTheme.shapes.medium,
+        color = colors.errorContainer,
+        contentColor = colors.onErrorContainer,
+    ) {
+        Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp)) {
+            Text(state.message, style = MaterialTheme.typography.titleSmall)
+            Text(
+                state.fetchedAt?.let {
+                    val date = DateTimeFormatter.ofPattern("M/d HH:mm").withZone(ZoneId.systemDefault()).format(it)
+                    "最終取得 $date の予定を表示しています。最新ではない可能性があります。"
+                } ?: "予定はまだ取得できていません。",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            TextButton(
+                onClick = state.onRetry, enabled = !state.retrying, modifier = Modifier.heightIn(min = 48.dp),
+                colors = ButtonDefaults.textButtonColors(
+                    contentColor = colors.onErrorContainer, disabledContentColor = colors.onErrorContainer,
+                ),
+            ) {
+                Text(if (state.retrying) "再試行中…" else "再試行")
+            }
         }
     }
 }

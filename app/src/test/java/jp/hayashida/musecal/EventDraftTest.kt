@@ -53,4 +53,35 @@ class EventDraftTest {
         assertEquals("2026-12-19", b.getJSONObject("end").getString("date"))
         assertEquals("1", b.getString("colorId"))
     }
+    @Test fun newDraftStartsOnGivenDayAt9ForOneHour() {
+        val d = newEventDraft(java.time.LocalDate.of(2026, 12, 20), "cal")
+        assertEquals(LocalDateTime.of(2026, 12, 20, 9, 0), d.start)
+        assertEquals(LocalDateTime.of(2026, 12, 20, 10, 0), d.end)
+        assertEquals("cal", d.calendarId)
+        assertFalse(d.allDay)
+    }
+    @Test fun changingStartMovesEndByTheSameDifference() {
+        val end = start.plusMinutes(90)
+        // 時刻を遅らせる: 9:00–10:30 → 13:15–14:45
+        assertEquals(LocalDateTime.of(2026, 12, 16, 14, 45), shiftEndWithStart(start, end, start.withHour(13).withMinute(15)))
+        // 日付を変える（日またぎも所要時間を保つ）: 16日 9:00–10:30 → 3日前
+        assertEquals(LocalDateTime.of(2026, 12, 13, 10, 30), shiftEndWithStart(start, end, start.minusDays(3)))
+        // 日付をまたいで終わる予定: 22:00–翌1:00 を 23:30 開始に → 翌 2:30
+        val late = LocalDateTime.of(2026, 12, 16, 22, 0)
+        assertEquals(LocalDateTime.of(2026, 12, 17, 2, 30), shiftEndWithStart(late, late.plusHours(3), late.plusMinutes(90)))
+        // 終日の複数日（16〜18日）を 20日開始へ → 22日まで
+        val day = start.toLocalDate().atStartOfDay()
+        assertEquals(LocalDateTime.of(2026, 12, 22, 0, 0), shiftEndWithStart(day, day.plusDays(2), day.plusDays(4)))
+    }
+    @Test fun colorNamesCoverStandardPaletteInGoogleOrder() {
+        assertEquals(GoogleEventColors.keys, GoogleEventColorNames.map { it.first }.toSet())
+        assertEquals(11, GoogleEventColorNames.size)
+        assertEquals(
+            listOf("トマト", "フラミンゴ", "ミカン", "バナナ", "セージ", "バジル", "ピーコック", "ブルーベリー", "ラベンダー", "グレープ", "グラファイト"),
+            GoogleEventColorNames.map { it.second },
+        )
+        assertEquals("フラミンゴ", eventColorName("4"))
+        assertEquals("トマト", eventColorName("11"))
+        assertEquals("カレンダーの色", eventColorName(null))
+    }
 }

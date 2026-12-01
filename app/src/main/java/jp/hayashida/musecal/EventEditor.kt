@@ -21,6 +21,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import java.time.Duration
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -39,6 +41,16 @@ data class EventDraft(
 ) {
     fun valid(): Boolean = if (allDay) end.toLocalDate() >= start.toLocalDate() else end > start
 }
+
+/** FE-1: 新規作成の初期値。指定日（選択中の日。無ければ今日）の 9:00 から 1 時間。 */
+fun newEventDraft(date: LocalDate, calendarId: String): EventDraft {
+    val start = date.atTime(9, 0)
+    return EventDraft(start = start, end = start.plusHours(1), calendarId = calendarId)
+}
+
+/** FE-1: 開始を変えたら、終了も同じ差分だけ動かして所要時間を保つ（BC と同じ）。 */
+fun shiftEndWithStart(oldStart: LocalDateTime, oldEnd: LocalDateTime, newStart: LocalDateTime): LocalDateTime =
+    oldEnd.plus(Duration.between(oldStart, newStart))
 
 fun writableCalendars(entries: List<CalendarListEntry>): List<CalendarTab> =
     mapCalendarTabs(entries.filter { it.accessRole == "owner" || it.accessRole == "writer" })
@@ -196,7 +208,10 @@ internal fun EventEditor(
                 Switch(allDay, { allDay = it }, enabled = canEdit,
                     modifier = Modifier.semantics { contentDescription = "終日" })
             }
-            DateTimeInput("開始", start, allDay, canEdit) { startText = it.toString() }
+            DateTimeInput("開始", start, allDay, canEdit) {
+                endText = shiftEndWithStart(start, end, it).toString()
+                startText = it.toString()
+            }
             DateTimeInput("終了", end, allDay, canEdit) { endText = it.toString() }
             if (!draft.valid()) {
                 Text("終了は開始より後にしてください（終日は同日可）。", color = colors.error, style = type.bodyMedium)
@@ -208,12 +223,20 @@ internal fun EventEditor(
                 }
             }
             if (calendars.isEmpty()) Text("書き込み可能なカレンダーがありません。", color = colors.onSurfaceVariant)
-            EditorChoice("色", colorId?.let { "色 $it" } ?: "カレンダーの色", canEdit,
-                swatch = colorId?.let(GoogleEventColors::get)) { close ->
-                DropdownMenuItem(text = { Text("カレンダーの色") }, onClick = { colorId = null; close() })
-                GoogleEventColors.forEach { (id, color) ->
+            val calendarColor = calendars.firstOrNull { it.calendarId == calendarId }?.color
+            EditorChoice("色", eventColorName(colorId), canEdit,
+                swatch = colorId?.let(GoogleEventColors::get) ?: calendarColor) { close ->
+                DropdownMenuItem(
+                    text = { Text(eventColorName(null)) },
+                    leadingIcon = { EventColorSwatch(calendarColor ?: colors.outline) },
+                    trailingIcon = { if (colorId == null) Text("✓") },
+                    onClick = { colorId = null; close() },
+                )
+                GoogleEventColorNames.forEach { (id, name) ->
                     DropdownMenuItem(
-                        text = { Text("色 $id") }, leadingIcon = { EventColorSwatch(color) },
+                        text = { Text(name) },
+                        leadingIcon = { EventColorSwatch(GoogleEventColors.getValue(id)) },
+                        trailingIcon = { if (colorId == id) Text("✓") },
                         onClick = { colorId = id; close() },
                     )
                 }
@@ -268,7 +291,7 @@ private fun ScopeOption(label: String, selected: Boolean, enabled: Boolean, onCl
 
 @Composable
 private fun EventColorSwatch(color: Color) {
-    Box(Modifier.size(16.dp).background(color, CircleShape))
+    Box(Modifier.size(20.dp).background(color, CircleShape))
 }
 
 @Composable

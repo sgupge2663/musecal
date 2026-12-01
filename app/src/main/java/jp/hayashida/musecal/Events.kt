@@ -24,6 +24,15 @@ val GoogleEventColors: Map<String, Color> = mapOf(
     "10" to Color(0xFF51B749), "11" to Color(0xFFDC2127),
 )
 
+/** FE-1: 標準11色の日本語名（Google カレンダーの表示名）。並びは Google の色選択と同じ。値は [GoogleEventColors]。 */
+val GoogleEventColorNames: List<Pair<String, String>> = listOf(
+    "11" to "トマト", "4" to "フラミンゴ", "6" to "ミカン", "5" to "バナナ", "2" to "セージ", "10" to "バジル",
+    "7" to "ピーコック", "9" to "ブルーベリー", "1" to "ラベンダー", "3" to "グレープ", "8" to "グラファイト",
+)
+
+fun eventColorName(colorId: String?): String =
+    colorId?.let { id -> GoogleEventColorNames.firstOrNull { it.first == id }?.second ?: "色 $id" } ?: "カレンダーの色"
+
 data class CalEvent(
     val title: String,
     val allDay: Boolean,

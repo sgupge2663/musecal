@@ -508,12 +508,11 @@ internal fun MuseCalRoot(
                 editReady = true
                 editor = event.toDraft()
             },
-            onCreate = {
+            onCreate = { date ->
                 editingEvent = null
                 seriesInstance = null
                 editReady = true
-                val start = todayState.value.atTime(9, 0)
-                editor = EventDraft(start = start, end = start.plusHours(1), calendarId = writableTabs.firstOrNull()?.calendarId.orEmpty())
+                editor = newEventDraft(date, writableTabs.firstOrNull()?.calendarId.orEmpty())
                 saveError = null
             },
             onVisibleWeeksChange = { weeks ->
@@ -777,7 +776,8 @@ fun MuseCalApp(
     /** V1-4a: 今すぐ同期ボタンの状態。null ならボタンを出さない。 */
     sync: SyncUi? = null,
     failure: FetchFailureUi? = null,
-    onCreate: (() -> Unit)? = null,
+    /** FE-1: 指定日で作成を始める。ヘッダー＋は選択中の日（無ければ今日）、日ポップアップの＋はその日。 */
+    onCreate: ((LocalDate) -> Unit)? = null,
     onEvent: (CalEvent) -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -855,7 +855,7 @@ fun MuseCalApp(
                 if (onCreate != null) {
                     val source = remember { MutableInteractionSource() }
                     val scale = rememberPressScale(source)
-                    IconButton(onClick = onCreate, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+                    IconButton(onClick = { onCreate(selected ?: todayState.value) }, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
                         interactionSource = source) {
                         Icon(Icons.Filled.Add, contentDescription = "予定を作成", tint = colors.primary,
                             modifier = Modifier.scaled(scale))
@@ -945,7 +945,10 @@ fun MuseCalApp(
     // 予定を選んだときはポップアップを即時に閉じ、編集画面の出現（下からの入場）を遷移として見せる
     // （別ウィンドウのダイアログが編集画面の上に残って重なるのを避ける）。
     popupDate?.let { d ->
-        key(d) { DayPopup(d, index.eventsOn(d), onEvent = { popupDate = null; onEvent(it) }) { popupDate = null } }
+        key(d) {
+            DayPopup(d, index.eventsOn(d), onEvent = { popupDate = null; onEvent(it) },
+                onCreate = onCreate?.let { create -> { popupDate = null; create(d) } }) { popupDate = null }
+        }
     }
 }
 
@@ -1293,7 +1296,13 @@ private val DOW_JA = mapOf(
 )
 
 @Composable
-private fun DayPopup(date: LocalDate, events: List<CalEvent>, onEvent: (CalEvent) -> Unit = {}, onDismiss: () -> Unit) {
+private fun DayPopup(
+    date: LocalDate,
+    events: List<CalEvent>,
+    onEvent: (CalEvent) -> Unit = {},
+    onCreate: (() -> Unit)? = null,
+    onDismiss: () -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
     val type = MaterialTheme.typography
     // DS-2: M3 のダイアログと同じく、少し縮んだ透明な状態から Emphasized Decelerate で現れ、
@@ -1323,12 +1332,23 @@ private fun DayPopup(date: LocalDate, events: List<CalEvent>, onEvent: (CalEvent
             },
         ) {
             Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
-                Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
-                    Text(
-                        "${date.year}年${date.monthValue}月${date.dayOfMonth}日（${DOW_JA[date.dayOfWeek]}）",
-                        style = type.titleLarge, color = colors.onSurface,
-                    )
-                    Text("${events.size}件の予定", style = type.bodyMedium, color = colors.onSurfaceVariant)
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "${date.year}年${date.monthValue}月${date.dayOfMonth}日（${DOW_JA[date.dayOfWeek]}）",
+                            style = type.titleLarge, color = colors.onSurface,
+                        )
+                        Text("${events.size}件の予定", style = type.bodyMedium, color = colors.onSurfaceVariant)
+                    }
+                    // FE-1: この日で作成を始める（ポップアップは即時に閉じ、編集画面の入場を遷移として見せる）。
+                    if (onCreate != null) {
+                        IconButton(onClick = onCreate, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
+                            Icon(Icons.Filled.Add, contentDescription = "この日に予定を作成", tint = colors.primary)
+                        }
+                    }
                 }
                 HorizontalDivider(color = colors.outlineVariant)
                 if (events.isEmpty()) {

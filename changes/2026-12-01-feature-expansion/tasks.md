@@ -3,8 +3,16 @@
 正本の棚卸し: ~/workspace/research_notes/musecal-feature-gap-20261201/report.md（§5 が BC 公式リストとの照合）。
 前提: デザイン基盤 DS-1/DS-2 の統合後に着手する（新規画面は §9 のデザインで作るため）。
 
-- [ ] FE-1 作成まわりの基本修正
+- [x] FE-1 作成まわりの基本修正
   - 完了条件: 右下 FAB から新規作成できる（「未対応」トーストを撤去）。日ポップアップの見出しアイコン3つ（編集相当・表示切替・＋）が実際に機能する、または機能しないアイコンを置かない。＋は選択中の日で作成を開始する。開始日時を変更すると終了日時が連動する（BC の挙動に合わせる）。色選択が「色 4」の番号ではなく色名（フラミンゴ等）と見本で選べる。check.sh 成功＋スクリーンショット差分確認。
+  - 実装記録（2026-12-01, Claude Code, ブランチ claude/fe1-creation-basics, Issue #16）:
+    - 前提: FAB 撤去と日ポップアップの装飾アイコン解消は DS-1 で完了済み（やり直していない）。
+    - 選択日で作成: `MuseCalApp.onCreate` を `(LocalDate) -> Unit` に変更。ヘッダー＋は「選択中の日、無ければ今日」、日ポップアップ見出し右に＋（「この日に予定を作成」）を追加し、その日で編集画面を開く（ポップアップは即時に閉じる）。初期値は純関数 `newEventDraft(date, calendarId)`（その日 9:00〜10:00。時刻は従来の既定を維持）。
+    - 開始→終了の連動: 純関数 `shiftEndWithStart(oldStart, oldEnd, newStart)` で、開始の日付・時刻を変えると終了を同じ差分だけ動かす（所要時間を保つ。終日の複数日も同様）。終了の変更は開始に影響しない。
+    - 色名＋見本: `GoogleEventColorNames`（Google の並び: トマト〜グラファイト）と `eventColorName` を Events.kt に追加。色の値（§6 のパレット `GoogleEventColors`）は変更なし。選択ボタンと一覧に色名と丸い見本（20dp）を出し、選択中に ✓。「カレンダーの色」の見本は所属カレンダーの色。
+    - §8/§8.1 の保存処理（GET＋update、ETag、move）は変更なし。
+    - 検証: 単体テスト `EventDraftTest`（newDraft…／changingStartMovesEnd…／colorNames…）、Compose テスト `ScreenshotTest.dayPopup_createStartsOnThatDay`・`headerCreate_usesSelectedDayElseToday`・`eventEditor_colorMenuShowsNamesAndSwatches`。新規ベースライン `event_editor_color_menu.png`、日ポップアップと編集画面のベースラインを更新。
+    - 判断してほしいこと: (a) 新規作成の既定時刻は従来どおり 9:00〜1 時間とした（BC の「次の正時」等に合わせるかは未決）。(b) 日ポップアップの＋は見出し右に置いた（§2 の BC 配置に準拠。編集・表示切替アイコンは引き続き置かない）。
 
 - [ ] FE-2 複製・移動・複数日コピー
   - 完了条件: 予定の複製（同じ内容で別日に作成）、移動（日時変更を専用操作で）、複数日への一括コピーができる。繰り返し予定はシリーズ／単回の扱いを §8.1 の方針に合わせる。書き込みはオンラインのみ・成功後に再取得。check.sh 成功。

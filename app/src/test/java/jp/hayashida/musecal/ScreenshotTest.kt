@@ -63,7 +63,7 @@ class ScreenshotTest {
 
     private val fixedToday = LocalDate.of(2026, 12, 16)
 
-    private fun setAppContent(dark: Boolean = false) {
+    private fun setAppContent(dark: Boolean = false, onCreate: (LocalDate) -> Unit = {}) {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val events = loadEvents(context, ZoneId.of("Asia/Tokyo"))
         val todayState = mutableStateOf(fixedToday)
@@ -74,7 +74,7 @@ class ScreenshotTest {
                     events, todayState,
                     accountEmail = "screenshot@example.jp",
                     onSignOut = {},
-                    onCreate = {},
+                    onCreate = onCreate,
                     // V1-2: 実物の calendarList（2026-11-21 取得）と同じ3件を対応づけたタブ
                     tabs = mapCalendarTabs(
                         listOf(
@@ -130,6 +130,51 @@ class ScreenshotTest {
         }
         composeRule.waitForIdle()
         composeRule.onRoot().captureRoboImage(File("src/test/screenshots/$filename"))
+    }
+
+    /** FE-1: 色は番号ではなく Google の色名と見本で選ぶ。 */
+    @Test fun eventEditor_colorMenuShowsNamesAndSwatches() {
+        val sent = mutableListOf<EventDraft>()
+        composeRule.setContent {
+            MuseCalTheme(dark = false) {
+                EventEditor(
+                    EventDraft(title = "シフト", start = fixedToday.atTime(9, 0), end = fixedToday.atTime(10, 0),
+                        calendarId = "test", colorId = "4"),
+                    listOf(CalendarTab("test", "メイン", androidx.compose.ui.graphics.Color.Gray)),
+                    onCancel = {}, onSave = { sent += it },
+                )
+            }
+        }
+        composeRule.onNodeWithText("フラミンゴ").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        listOf("カレンダーの色", "トマト", "ミカン", "バナナ", "セージ", "バジル", "ピーコック", "ブルーベリー",
+            "ラベンダー", "グレープ", "グラファイト").forEach { composeRule.onNodeWithText(it).assertExists() }
+        composeRule.onNode(isPopup()).captureRoboImage(File("src/test/screenshots/event_editor_color_menu.png"))
+        composeRule.onNodeWithText("トマト").performClick()
+        composeRule.onNodeWithText("トマト").assertIsDisplayed()
+        composeRule.onNodeWithText("保存").performClick()
+        assertEquals("11", sent.single().colorId)
+    }
+
+    @Test fun dayPopup_createStartsOnThatDay() {
+        val created = mutableListOf<LocalDate>()
+        setAppContent(onCreate = { created += it })
+        openDec16InMonth()
+        composeRule.onNodeWithContentDescription("この日に予定を作成").performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf(LocalDate.of(2026, 12, 16)), created)
+        assertEquals(0, composeRule.onAllNodes(isDialog()).fetchSemanticsNodes().size)
+    }
+
+    @Test fun headerCreate_usesSelectedDayElseToday() {
+        val created = mutableListOf<LocalDate>()
+        setAppContent(onCreate = { created += it })
+        composeRule.onNodeWithContentDescription("予定を作成").performClick()
+        openDayInMonth(column = 5) // 12/18（金）
+        composeRule.onNodeWithText("閉じる").performClick()
+        composeRule.waitUntil(5_000) { composeRule.onAllNodes(isDialog()).fetchSemanticsNodes().isEmpty() }
+        composeRule.onNodeWithContentDescription("予定を作成").performClick()
+        assertEquals(listOf(fixedToday, LocalDate.of(2026, 12, 18)), created)
     }
 
     @Test fun eventEditor_readOnlyCannotSave() {
@@ -368,7 +413,10 @@ class ScreenshotTest {
         composeRule.onNodeWithText("再試行中…").assertIsNotEnabled()
     }
 
-    private fun openDec16InMonth() {
+    private fun openDec16InMonth() = openDayInMonth(column = 3)
+
+    /** 12/13 開始の週（表示 2 行目）の [column] 列目（日曜 0）の日を開く。 */
+    private fun openDayInMonth(column: Int) {
         // 月グリッド（LazyColumn）はスクロール可能なノードのうち最も背が高いもの。
         // 下部タブの横スクロールと区別するために高さで選ぶ。
         val scrollables = composeRule.onAllNodes(hasScrollAction())
@@ -376,7 +424,7 @@ class ScreenshotTest {
         val gridIndex = heights.indices.maxByOrNull { heights[it] } ?: error("月グリッドが見つからない")
         // 2026-12-16 は水曜（列 3）。表示週は 11/29 開始が 0 行目、12/13 開始が 2 行目。
         scrollables[gridIndex].performTouchInput {
-            click(Offset(width * (3.5f / 7f), height * (2.5f / 6f)))
+            click(Offset(width * ((column + 0.5f) / 7f), height * (2.5f / 6f)))
         }
         composeRule.waitUntil(timeoutMillis = 5_000) {
             composeRule.onAllNodes(isDialog()).fetchSemanticsNodes().isNotEmpty()
